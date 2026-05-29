@@ -1,0 +1,4 @@
+[submodule "full_version/InvarianceNODE/scripts/InvarianceNODE/InvarianceNODE"]
+	path = full_version/InvarianceNODE/scripts/InvarianceNODE/InvarianceNODE
+	url = git@github.com:Skylar-xty/InvarianceNODE.git
+	branch = HJB

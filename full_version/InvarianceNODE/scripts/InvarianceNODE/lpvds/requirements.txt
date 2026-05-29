@@ -1,6 +1,0 @@
-numpy
-scipy
-scikit-learn
-cvxpy>=1.7
-matplotlib
-pytest
