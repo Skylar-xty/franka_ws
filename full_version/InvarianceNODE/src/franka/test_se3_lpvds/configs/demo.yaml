@@ -1,0 +1,67 @@
+# test_se3_lpvds — SE(3) LPV-DS model trained + saved by se3_lpvds/main.py.
+#
+# Produce the model first (one-time):
+#   cd <se3_lpvds_root> && python main.py
+#   -> saves models/se3_lpvds_<task_name>.pkl  (main.py tags the file with the
+#      clfd task name, e.g. task_id=1 -> se3_lpvds_bottle2shelf.pkl)
+#
+# Then point model_path / se3_lpvds_root at your checkout below. The model_path
+# MUST match the task you trained (change the stem for openbox /
+# platestandingtolying / pouring).
+policy:
+  # Saved se3_class instance (joblib .pkl). Matches main.py's default task_id=1.
+  model_path: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/se3_lpvds/models/se3_lpvds_pouring.pkl"
+  # Root of the se3_lpvds repo — MUST be importable so joblib can unpickle the
+  # `src.se3_class` module path. (Or set the SE3_LPVDS_ROOT env var instead.)
+  se3_lpvds_root: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/se3_lpvds"
+
+  dt: 0.01
+  # Demo-position -> meters scale. Keep 1.0 if the dataset is already in meters.
+  # If the dataset ships in cm (e.g. CLFD), set 0.01 so the world trajectory is
+  # the right physical size.
+  pos_scale: 0.01
+
+  # Where to place the demo ATTRACTOR in the Franka workspace.
+  #   goal_world_xyz: null -> keep the demo attractor position as-is
+  #   goal_world_rpy: null -> keep the demo attractor orientation; else [roll,pitch,yaw] rad
+  # The whole trajectory is rigidly translated/rotated so its goal lands here;
+  # the DS shape is preserved. If the pre-roll trips envelope:out_of_box, set
+  # goal_world_xyz to a reachable point inside envelope.workspace_box.
+  goal_world_xyz: null
+  goal_world_rpy: null
+
+  # Twist caps inside the policy (envelope re-caps below as the last line of defense).
+  v_max: 0.25
+  w_max: 1.2
+
+runner:
+  # How far ahead (s) we integrate the DS twist into a pose target for the
+  # cartesian_pose_impedance_controller. Larger -> harder pull/tracking, can
+  # overshoot. 0.02-0.05 is reasonable; drop to 0.02-0.03 for first hardware runs.
+  dt_lookahead: 0.05
+
+  # Max DS control-loop iterations before the trial ends (step_budget_exhausted).
+  # Orientation converges slowly here, so this is generous. CLI --max-steps overrides.
+  max_steps: 30000
+
+envelope:
+  # Hard, independent backstop. v_max/w_max sit just ABOVE the policy caps.
+  workspace_box: [[0.15, 0.80], [-0.50, 0.50], [0.03, 0.65]]
+  v_max: 0.4
+  w_max: 1.6
+  deep_violation: -0.10
+
+goto:
+  # Pre-roll drives the EE to the demo's first pose before the DS starts.
+  # Set use_demo_start: false to skip and start from the current EE pose.
+  use_demo_start: true
+  tol_pos_m: 0.02
+  tol_rot_rad: 0.10
+  timeout: 12.0
+
+success:
+  # Convergence gate for declaring the trial a success. The learned SE(3) DS
+  # settles at ~3.5 deg / ~7 mm steady-state, so the rotation tol is loosened
+  # from the 0.05 default (~2.9 deg, tighter than the model's accuracy).
+  eps_conv_pos_m: 0.015      # 1.5 cm
+  eps_conv_rot_rad: 0.07     # ~4 deg

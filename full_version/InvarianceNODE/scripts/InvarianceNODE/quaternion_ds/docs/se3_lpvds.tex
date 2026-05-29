@@ -1,0 +1,463 @@
+\documentclass[11pt]{article}
+
+% ============================================================================
+%  SE(3) LPV-DS: theory and implementation notes
+%  Companion document for InvarianceNODE/quaternion_ds
+% ============================================================================
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage[hidelinks]{hyperref}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  columns=fullflexible,
+  keywordstyle=\color{blue!60!black},
+  commentstyle=\color{green!40!black},
+  frame=single,
+  framesep=4pt,
+}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\SO}{\mathrm{SO}(3)}
+\newcommand{\SE}{\mathrm{SE}(3)}
+\newcommand{\Sthree}{\mathcal{S}^3}
+\newcommand{\T}{\mathsf{T}}
+\newcommand{\pat}{p_{\mathrm{att}}}
+\newcommand{\qat}{q_{\mathrm{att}}}
+\newcommand{\Log}{\mathrm{Log}}
+\newcommand{\Exp}{\mathrm{Exp}}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+
+\title{\textbf{SE(3) LPV Dynamical Systems with an HJB Safety Filter}\\[2pt]
+\large Theory and Implementation Notes for \texttt{quaternion\_ds}}
+\author{InvarianceNODE project}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note documents the SE(3) linear-parameter-varying dynamical system
+(LPV-DS) implemented in \texttt{quaternion\_ds}, together with the online
+Hamilton--Jacobi--Bellman (HJB) safety filter built on top of it. We learn a
+\emph{coupled} pose controller on $\SE = \R^3 \times \Sthree$ from
+demonstrations: position and orientation share a single Gaussian mixture and
+a single set of stable linear vertices, so the mixing function reacts to the
+\emph{full} pose. We give the augmented-state formulation, the
+stability-constrained convex program used to fit the LTI vertices, the
+dual-cover treatment of the $\mathrm{SU}(2)\!\to\!\SO$ double cover, the
+forward-integration scheme, and the closed-form CBF safety filter. Each block
+is cross-referenced to the source file and function that implements it.
+\end{abstract}
+
+\tableofcontents
+
+% ============================================================================
+\section{Overview}
+% ============================================================================
+
+The end-effector pose of a manipulator lives on $\SE = \R^3 \times \SO$. A
+\emph{naive} controller runs a Euclidean position DS and an orientation DS
+independently; it cannot represent the synergy between translation and
+rotation that real manipulation tasks (pouring, opening a box) exhibit. The
+SE(3) LPV-DS instead models position and orientation \emph{jointly}: it stacks
+the position and a tangent-space encoding of the orientation into one
+augmented vector, fits a single Gaussian mixture and a single bank of stable
+linear systems in that joint space, so the state-dependent mixing weights
+$\gamma_k$ depend on the complete pose.
+
+The learned vector field is globally asymptotically stable at the goal pose
+$(\pat,\qat)$. On top of it we run an online HJB safety filter: at every step
+we evaluate the safety value function $V$ and minimally correct the nominal
+velocity through a closed-form control-barrier-function (CBF) quadratic
+program so that a moving or static SE(3) obstacle is avoided.
+
+% ============================================================================
+\section{Geometry preliminaries}
+% ============================================================================
+
+Orientations are unit quaternions $q \in \Sthree \subset \R^4$ (scipy
+\texttt{Rotation}, \texttt{xyzw} layout). $\Sthree$ double-covers $\SO$:
+$q$ and $-q$ encode the same rotation.
+
+\paragraph{Riemannian logarithm / exponential.}
+For a base point $x \in \Sthree$ and target $y \in \Sthree$, the Riemannian
+logarithm returns the tangent vector $u \in \T_x \Sthree \subset \R^4$
+pointing from $x$ to $y$:
+\begin{equation}
+  \Log_x(y) \;=\; \theta\,\frac{y - (x^\top y)\,x}{\norm{y - (x^\top y)\,x}},
+  \qquad \theta = \arccos\!\big(\mathrm{clip}(x^\top y,-1,1)\big),
+  \label{eq:riemlog}
+\end{equation}
+with the special cases $u=0$ at $\theta=0$ and a small perturbation at
+$\theta=\pi$. Its inverse, the exponential map, is
+\begin{equation}
+  \Exp_x(u) \;=\; x\cos\norm{u} + \frac{u}{\norm{u}}\sin\norm{u}.
+  \label{eq:riemexp}
+\end{equation}
+
+\paragraph{Tangent chart \texttt{map}/\texttt{inv\_map}.}
+$\T_x \Sthree$ is the $3$-dimensional subspace of $\R^4$ orthogonal to $x$. We
+fix an orthonormal basis $B_x \in \R^{4\times 3}$ as the null space of
+$x^\top$ and use it to identify $\T_x \Sthree \cong \R^3$:
+\begin{equation}
+  \psi = \texttt{map}(x, u) = B_x^{+}\, u \in \R^3,
+  \qquad
+  u = \texttt{inv\_map}(x, \psi) = B_x\, \psi \in \R^4 .
+  \label{eq:map}
+\end{equation}
+
+\paragraph{Parallel transport.}
+A tangent vector $v\in\T_x\Sthree$ is transported to $\T_y\Sthree$ along the
+geodesic by
+\begin{equation}
+  \Gamma_{x\to y}(v) = v - \frac{(\Log_x y + \Log_y x)\,\big(\Log_x y\big)^{\!\top} v}{d(x,y)^2},
+  \qquad d(x,y) = \theta .
+  \label{eq:ptransport}
+\end{equation}
+
+\paragraph{Quaternion mean.}
+The Riemannian (Fr\'echet) mean of a set $\{q_i\}$ is computed by the standard
+fixed-point iteration in the tangent space, with sign handling so that
+$q$ and $-q$ are treated consistently.
+
+\paragraph{Angular velocity.}
+Given two orientations one step apart, the world-frame angular velocity is
+\begin{equation}
+  \omega(q_k, q_{k+1}) = \frac{1}{\Delta t}\,\mathrm{Log}_{\SO}\!\big(q_{k+1}\, q_k^{-1}\big),
+  \label{eq:angvel}
+\end{equation}
+where $\mathrm{Log}_{\SO}$ is the rotation-vector map.
+
+\medskip\noindent
+\emph{Code:} all of the above live in \texttt{src/util/quat\_tools.py}
+(\texttt{riem\_log}, \texttt{riem\_exp}, \texttt{map}, \texttt{inv\_map},
+\texttt{parallel\_transport}, \texttt{quat\_mean}) and
+\texttt{compute\_ang\_vel} in \texttt{src/quat\_class.py}.
+
+% ============================================================================
+\section{Augmented SE(3) state}
+% ============================================================================
+
+Let $\pat\in\R^3$, $\qat\in\Sthree$ be the goal pose. We encode any pose
+$(p,q)$ as the augmented vector
+\begin{equation}
+  \bm{z}(p,q) =
+  \begin{bmatrix} p - \pat \\[2pt] \psi \end{bmatrix} \in \R^6,
+  \qquad
+  \psi = \texttt{map}\!\big(\qat,\ \Log_{\qat}(q)\big) \in \R^3 .
+  \label{eq:augstate}
+\end{equation}
+The position block is Euclidean; the orientation block is the goal-tangent
+encoding of $q$. By construction $\bm z = \bm 0$ exactly at the goal pose.
+This chart is a bijection onto a neighbourhood of the goal valid for
+$\norm{\psi} < \pi$ (no antipodal ambiguity).
+
+% ============================================================================
+\section{Joint Gaussian mixture (mixing function)}
+% ============================================================================
+
+We fit a $K$-component Gaussian mixture in the joint space $\R^6$. Clustering
+is performed with a Bayesian GMM on the augmented data
+$\{\bm z(p_i,q_i)\}$. For each surviving component $k$ we store
+\begin{itemize}[nosep]
+  \item a position mean $\mu_k^{p}\in\R^3$,
+  \item an orientation mean $\mu_k^{q}\in\Sthree$ (the Riemannian mean of the
+        cluster's quaternions),
+  \item a joint covariance $\Sigma_k\in\R^{6\times6}$,
+  \item a prior $\pi_k$.
+\end{itemize}
+The covariance is computed from cluster-centred samples, where the orientation
+deviation is taken in the cluster's \emph{own} tangent so that its empirical
+mean is zero (Eq.~(22) of Sun \emph{et al.}, IROS 2024):
+\begin{equation}
+  \Sigma_k = \frac{1}{n_k-1}\sum_{i\in\mathcal{C}_k}
+  \bm\zeta_{i,k}\,\bm\zeta_{i,k}^\top,
+  \qquad
+  \bm\zeta_{i,k} =
+  \begin{bmatrix} p_i - \mu_k^p \\[2pt]
+  \texttt{map}\!\big(\mu_k^q,\ \Log_{\mu_k^q}(q_i)\big) \end{bmatrix}.
+  \label{eq:cov}
+\end{equation}
+The \textbf{joint mixing function} (Eq.~(23)) is the posterior responsibility
+\begin{equation}
+  \gamma_k(p,q) =
+  \frac{\pi_k\,\mathcal{N}\!\big(\bm\zeta_k(p,q);\,\bm 0,\,\Sigma_k\big)}
+       {\sum_{j}\pi_j\,\mathcal{N}\!\big(\bm\zeta_j(p,q);\,\bm 0,\,\Sigma_j\big)},
+  \qquad
+  \bm\zeta_k(p,q) =
+  \begin{bmatrix} p - \mu_k^p \\
+  \texttt{map}(\mu_k^q,\Log_{\mu_k^q} q)\end{bmatrix}.
+  \label{eq:gamma}
+\end{equation}
+Because $\bm\zeta_k$ contains \emph{both} the position and orientation
+deviations, $\gamma_k$ reacts to the complete pose---this is exactly the
+position--orientation coupling the naive decoupled controller lacks.
+
+\medskip\noindent
+\emph{Code:} \texttt{src/gmm\_se3\_class.py} ---
+\texttt{gmm\_se3\_class.fit} (clustering),
+\texttt{\_extract\_gaussians} (Eq.~\eqref{eq:cov}),
+\texttt{logProb} (Eq.~\eqref{eq:gamma}).
+
+% ============================================================================
+\section{Stable LPV-DS vertices}
+% ============================================================================
+
+The dynamics in augmented coordinates are a convex combination of linear
+vertices:
+\begin{equation}
+  \dot{\bm z} \;=\; \sum_{k=1}^{K} \gamma_k(p,q)\, A_k\,\bm z,
+  \qquad A_k \in \R^{6\times6}.
+  \label{eq:lpvds}
+\end{equation}
+
+\paragraph{Learning the vertices.}
+Let $\bm z_i = \bm z(p_i,q_i)$ be the input augmented state and let the
+one-step displacement target be
+\begin{equation}
+  \bm z_i^{+} =
+  \begin{bmatrix}
+    \Delta t\, v^p_i \\[2pt]
+    \texttt{map}\!\big(\qat,\ \Gamma_{q_i\to\qat}\,\Log_{q_i}(q_i^{+})\big)
+  \end{bmatrix},
+  \label{eq:target}
+\end{equation}
+where $v^p_i$ is the demonstrated position velocity (so $\Delta t\,v^p_i$ is
+the one-step \emph{displacement}) and $q_i^{+}$ is the next demonstrated
+orientation; the orientation target is the step displacement parallel-%
+transported into the goal tangent. The vertices solve the convex program
+\begin{equation}
+  \min_{\{A_k\}}\ \sum_i
+  \norm{\,\bm z_i^{+} - \sum_k \gamma_k(p_i,q_i)\,A_k\,\bm z_i\,}^2
+  \quad\text{s.t.}\quad
+  A_k + A_k^\top + \varepsilon I \preceq 0 \ \ \forall k,
+  \label{eq:opt}
+\end{equation}
+solved with CVXPY (MOSEK, fallback CLARABEL).
+
+\paragraph{Stability.}
+With the Lyapunov candidate $V_{\mathrm{lyap}}(\bm z)=\tfrac12\norm{\bm z}^2$,
+\begin{equation}
+  \dot V_{\mathrm{lyap}}
+  = \bm z^\top \dot{\bm z}
+  = \sum_k \gamma_k\,\bm z^\top A_k \bm z
+  = \tfrac12\sum_k \gamma_k\,\bm z^\top (A_k + A_k^\top)\bm z
+  \le -\tfrac{\varepsilon}{2}\norm{\bm z}^2 = -\varepsilon\,V_{\mathrm{lyap}},
+  \label{eq:lyap}
+\end{equation}
+since $\gamma_k\ge0$, $\sum_k\gamma_k=1$, and the constraint forces
+$A_k+A_k^\top \preceq -\varepsilon I$. Thus $\bm z\to\bm 0$
+\emph{exponentially} with rate $\varepsilon$ per unit time (the augmented
+state, hence the pose, is globally asymptotically stable at the goal). The
+slack $\varepsilon>0$ (\texttt{eps\_stable}, default $0.01$) is what removes
+the steady-state drift that the classical non-strict constraint
+($\varepsilon=0$) suffers from.
+
+\medskip\noindent
+\emph{Code:} \texttt{src/util/optimize\_tools.py::optimize\_se3}
+(Eqs.~\eqref{eq:target}--\eqref{eq:opt}); the factor $\Delta t$ on the
+position target is essential because \texttt{compute\_output} returns the
+velocity, not the next position.
+
+% ============================================================================
+\section{Dual cover}
+% ============================================================================
+
+Because $q$ and $-q$ are the same rotation, every cluster $k$ is duplicated
+into a twin $K{+}k$ with mirrored orientation mean $-\mu_k^q$ and identical
+$\mu_k^p,\Sigma_k$. The vertices are fit twice---once at $\qat$ and once at
+$-\qat$ on sign-flipped data---giving $2K$ matrices. At inference both covers
+contribute additively; for a canonical query ($q_w>0$) the antipodal cover
+carries $\gamma\approx0$, but the construction lets a trajectory cross the
+$\Sthree$ equator without discontinuity.
+
+\medskip\noindent
+\emph{Code:} dual cover in \texttt{gmm\_se3\_class.\_extract\_gaussians} and
+the two-call pattern in \texttt{se3\_lpv\_class.\_optimize}.
+
+% ============================================================================
+\section{Forward integration}
+% ============================================================================
+
+To evaluate the velocity at a pose $(p,q)$ we run both covers. For cover
+$c\in\{(\qat, A_{1:K}),\,(-\qat, A_{K+1:2K})\}$ with base point $b$:
+\begin{align}
+  \bm z^{\mathrm{diff}}_c &= \big[\,p-\pat,\ \texttt{map}(b,\Log_{b} q)\,\big], &
+  \bm z^{\mathrm{disp}}_c &= \textstyle\sum_{k} \gamma^{(c)}_k\, A^{(c)}_k\,\bm z^{\mathrm{diff}}_c, \\
+  \Delta p_c &= \bm z^{\mathrm{disp}}_c[\,0{:}3\,], &
+  \psi^{\mathrm{disp}}_c &= \bm z^{\mathrm{disp}}_c[\,3{:}6\,].
+\end{align}
+The orientation displacement is lifted back to the manifold:
+\begin{equation}
+  u_c = \Gamma_{b\to q}\big(\texttt{inv\_map}(b,\psi^{\mathrm{disp}}_c)\big),
+  \qquad
+  \hat q_c = \Exp_{q}(u_c),
+  \qquad
+  \omega_c = \omega(q, \hat q_c).
+\end{equation}
+The total velocity sums the two covers and converts displacement to rate:
+\begin{equation}
+  \dot p = \frac{\Delta p_1 + \Delta p_2}{\Delta t},
+  \qquad
+  \omega = \omega_1 + \omega_2 .
+  \label{eq:velocity}
+\end{equation}
+The state is advanced by forward Euler in $\R^3$ and rotation composition on
+$\SO$:
+\begin{equation}
+  p \leftarrow p + \Delta t\,\dot p,
+  \qquad
+  q \leftarrow \Exp_{\SO}(\omega\,\Delta t)\, q .
+\end{equation}
+
+\medskip\noindent
+\emph{Code:} \texttt{src/se3\_lpv\_class.py} ---
+\texttt{\_cover\_step}, \texttt{velocity} (Eq.~\eqref{eq:velocity}),
+\texttt{sim}.
+
+% ============================================================================
+\section{Online HJB safety filter}
+% ============================================================================
+
+\paragraph{Pose obstacle and safety function.}
+An obstacle is a pose ball $(p_{\mathrm{obs}}, q_{\mathrm{obs}}, r_p, r_q)$.
+The pointwise safety margin combines a position and an orientation term,
+\begin{equation}
+  h(p,q) =
+  \begin{cases}
+    \min\big(\,\norm{p-p_{\mathrm{obs}}}-r_p,\ \angle(q,q_{\mathrm{obs}})-r_q\,\big), & \text{(\texttt{min}, default)}\\[4pt]
+    \max\big(\,\norm{p-p_{\mathrm{obs}}}-r_p,\ \angle(q,q_{\mathrm{obs}})-r_q\,\big), & \text{(\texttt{max})}
+  \end{cases}
+  \label{eq:h}
+\end{equation}
+with $\angle(q,q_{\mathrm{obs}})$ the geodesic angle. The default
+\texttt{min} mode is conservative: unsafe ($h<0$) if \emph{either} coordinate
+is inside its radius. The \texttt{max} mode is the relaxed ``pose obstacle''
+reading (unsafe only when \emph{both} are).
+
+\paragraph{HJB value function.}
+The safety value is the worst future margin under the nominal flow
+$\phi_\tau$,
+\begin{equation}
+  V(p,q) = \min_{\tau\in[0,T^*]} h\big(\phi_\tau(p,q)\big),
+  \label{eq:V}
+\end{equation}
+the viscosity solution of $\min\{\nabla V\!\cdot f,\ h - V\} = 0$. $T^*$ is
+either ``integrate until $\norm{\bm z}<\epsilon$'' (the DS is globally
+asymptotically stable, so the argmin is reached) or a fixed cap.
+
+\paragraph{CBF safety quadratic program.}
+Given the nominal velocity $f=(\dot p,\omega)$, $V$ and its gradient, we solve
+the closed-form CBF-QP
+\begin{equation}
+  \min_{u}\ \tfrac12\norm{u}^2
+  \quad\text{s.t.}\quad
+  \nabla V \cdot (f + u) \ge -\alpha\, V,
+  \qquad
+  u^\star = \nabla V\,\frac{\big[-\alpha V - \nabla V\!\cdot f\big]_{+}}{\norm{\nabla V}^2}.
+  \label{eq:cbf}
+\end{equation}
+When $V>0$ the constraint is slack until $V$ is about to decrease too fast;
+when $V<0$ the right-hand side is positive and the filter actively pulls back
+toward the safe set. A \emph{safety margin} (radius inflation,
+$r\mapsto r(1+\delta)$ for the QP only) buffers against discrete-time
+overshoot so the realised $h$ stays $\ge0$.
+
+\paragraph{Computing $\nabla V$.}
+Three routes are implemented, trading accuracy, speed and stability:
+\begin{description}[style=nextline,leftmargin=1.2em]
+  \item[Finite differences (FD).] Perturb each coordinate, re-roll the flow;
+    $M{+}1$ inner rollouts. Robust, no Jacobian, but the costliest.
+    (\texttt{src/safety/online\_hjb.py})
+  \item[Frozen local linearisation.] Freeze $\gamma_k$ at the current pose to
+    get $A_{\mathrm{eff}}=\tfrac1{\Delta t}\sum_k\gamma_k A_k$; the inner flow
+    is the single matrix exponential $\bm z(\tau)=e^{A_{\mathrm{eff}}\tau}\bm z_0$
+    and $\nabla V$ follows from the envelope theorem with
+    $J=e^{A_{\mathrm{eff}}\tau^*}$. Fast and stable.
+    (\texttt{src/analytical/online\_hjb\_analytical.py})
+  \item[Variational sensitivity.] In $\bm z$-coordinates the DS is itself a
+    $6$-D LPV-DS with a closed-form Jacobian $J_F(\bm z)$; integrate the
+    sensitivity $\dot\Phi = J_F(\phi)\,\Phi$, $\Phi(0)=I$ along the true
+    nonlinear flow and use $\nabla V = \Phi(\tau^*)^\top\,\partial h/\partial\bm z$.
+    Most accurate gradient, but tangent-space integration and an
+    ill-conditioned $J_F$ make it numerically delicate.
+    (\texttt{src/analytical/online\_hjb\_variational.py})
+\end{description}
+
+\medskip\noindent
+\emph{Code:} \texttt{src/safety/online\_hjb.py}
+(\texttt{safety\_h}, \texttt{h\_min}, \texttt{value\_and\_grad},
+\texttt{cbf\_filter}, \texttt{rollout}, and the \texttt{SE3DS} wrapper that
+auto-detects the coupled DS).
+
+% ============================================================================
+\section{Extensions}
+% ============================================================================
+
+\begin{description}[style=nextline,leftmargin=1.2em]
+  \item[Dynamic obstacles.] A \texttt{DynamicPoseObstacle} supplies a
+    time-varying pose $(\,p_{\mathrm{obs}}(t),q_{\mathrm{obs}}(t)\,)$; the
+    inner rollout queries the obstacle at the predicted future time $t+\tau$,
+    so $V(p,q;t)=\min_\tau h(\phi_\tau ;\,t+\tau)$.
+    (\texttt{src/dynamic/})
+  \item[Hardware-realtime.] A neural value network $V_\theta(x,x_{\mathrm{obs}},r)$
+    is trained offline (labels from the exact $h_{\min}$) and queried with
+    autograd at runtime, turning the inner-rollout filter into a
+    microsecond-per-step look-up. (\texttt{lpvds/hardware/})
+\end{description}
+
+% ============================================================================
+\section{Code map}
+% ============================================================================
+
+\begin{table}[h]
+\centering
+\small
+\begin{tabular}{@{}p{0.30\textwidth} p{0.30\textwidth} p{0.32\textwidth}@{}}
+\toprule
+\textbf{Concept} & \textbf{Equation} & \textbf{File :: function} \\
+\midrule
+Riemannian log/exp, chart, transport & \eqref{eq:riemlog}--\eqref{eq:ptransport} &
+  \texttt{util/quat\_tools.py} \\
+Augmented state $\bm z$ & \eqref{eq:augstate} &
+  \texttt{gmm\_se3\_class.\_\_init\_\_}; \texttt{se3\_lpv\_class} \\
+Joint covariance & \eqref{eq:cov} &
+  \texttt{gmm\_se3\_class.\_extract\_gaussians} \\
+Mixing function $\gamma_k$ & \eqref{eq:gamma} &
+  \texttt{gmm\_se3\_class.logProb} \\
+LPV-DS dynamics & \eqref{eq:lpvds} &
+  \texttt{se3\_lpv\_class.velocity} \\
+Stable-vertex program & \eqref{eq:target}--\eqref{eq:opt} &
+  \texttt{util/optimize\_tools.py::optimize\_se3} \\
+Lyapunov stability & \eqref{eq:lyap} &
+  constraint in \texttt{optimize\_se3} (\texttt{eps\_stable}) \\
+Dual cover & \S6 &
+  \texttt{gmm\_se3\_class}, \texttt{se3\_lpv\_class.\_optimize} \\
+Forward integration & \eqref{eq:velocity} &
+  \texttt{se3\_lpv\_class.\_cover\_step / velocity / sim} \\
+Safety function $h$ & \eqref{eq:h} &
+  \texttt{safety/online\_hjb.py::safety\_h} \\
+HJB value $V$ & \eqref{eq:V} &
+  \texttt{safety/online\_hjb.py::h\_min} \\
+CBF-QP & \eqref{eq:cbf} &
+  \texttt{safety/online\_hjb.py::cbf\_filter} \\
+Online rollout & --- &
+  \texttt{safety/online\_hjb.py::rollout} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Entry point.}
+\texttt{python main.py} trains the Quaternion-DS (orientation only, for the
+legacy figures) and the coupled SE(3) LPV-DS, then runs the HJB filter and
+saves the figures to \texttt{results\_main/}.
+
+\end{document}

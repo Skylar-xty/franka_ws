@@ -1,0 +1,10 @@
+tensorboard
+scipy
+matplotlib
+scikit-learn
+tqdm
+gym
+pyvista
+moviepy
+pandas
+seaborn

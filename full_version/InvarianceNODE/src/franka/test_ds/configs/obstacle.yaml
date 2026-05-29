@@ -1,0 +1,38 @@
+# test_ds with one obstacle in the path (Sshape, warped, h=128, alpha=0.01)
+# Same as default.yaml but with one CBF obstacle midway between the pre-roll
+# start (~world [0.2, 0.15]) and the goal (~world [0.5, 0.0]). The DS should
+# deflect around it instead of cutting straight across.
+policy:
+  ckpt_prefix: "Sshape_warped_h128_proj_a0.01_e20000_lr0.001_lp0.5_tube0.5_vc0.5_mask_wu2000_inline"
+  checkpoint_dir: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/lasa/checkpoint"
+  shape_name: "Sshape"
+  hidden_dim: 128
+  lyap_type: "warped"
+  alpha: 0.01
+
+  scale: 0.15
+  origin_xy: [0.5, 0.0]
+  z_fixed: 0.4
+  k_z: 0.6
+  k_rot: 0.6
+  v_max: 0.3
+
+  obstacles_world:
+    - center_world_xy: [0.35, 0.05]
+      radius_world: 0.04
+  alpha_cbf: 1.0
+  cbf_n_iter: 2
+  h_cap: 8.0          # ≈ 3·r local barrier; zero projection past that
+
+envelope:
+  workspace_box: [[-0.5, 1.0], [-1.0, 1.0], [-0.5, 1.0]]
+  v_max: 0.5
+  w_max: 2.0
+  deep_violation: -0.10
+
+goto:
+  start_demo_idx: 0          # match validate.py — first point of demo 0
+  start_x_norm: null
+  tol: 0.1
+  timeout: 10.0
+  k_pos: 0.6

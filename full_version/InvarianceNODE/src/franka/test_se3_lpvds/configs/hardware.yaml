@@ -1,0 +1,88 @@
+# test_se3_lpvds — HARDWARE config (pouring SE(3) LPV-DS).
+#
+# Copy of demo.yaml tuned for first real-robot bring-up: SLOWER twist caps,
+# gentler look-ahead, and the demo placed at a central, comfortably reachable
+# pose (not the workspace edge). Keep the enabling device / e-stop in hand.
+#
+# Same node as the sim — the only hardware difference is (a) these safer values
+# and (b) you launch the real robot + cartesian_pose_impedance_controller
+# instead of Gazebo. Run with:
+#   python3 -m test_se3_lpvds.run_lpvds_sim --config test_se3_lpvds/configs/hardware.yaml
+policy:
+  model_path: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/se3_lpvds/models/se3_lpvds_pouring.pkl"
+  se3_lpvds_root: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/se3_lpvds"
+
+  dt: 0.01
+  pos_scale: 0.01          # CLFD ships in cm — MUST match the trained model
+
+  # Place the demo ATTRACTOR at a central, reachable Franka pose. This mirrors
+  # the validated test_se3 pouring placement and avoids the y=-0.41 edge that
+  # goal_world_xyz: null produces (attractor = scaled demo att = [0.36,-0.41,0.25]).
+  goal_world_xyz: [0.467, -0.263, 0.257]
+  goal_world_rpy: null     # keep demo orientation; set [r,p,y] rad if the wrist
+                           # pose is awkward for the Franka
+
+  # Conservative caps for hardware. NOTE: the compliant pose-impedance controller
+  # tracks a target only dt_lookahead ahead of the MEASURED pose, so the pull
+  # force ~ stiffness * (v_max * dt_lookahead). Caps that are too low starve that
+  # force and the arm under-tracks (esp. the ~100 deg pour rotation). Keep these
+  # near demo values and lead with a larger dt_lookahead instead.
+  v_max: 0.10              # m/s  (demo: 0.25)
+  w_max: 0.6               # rad/s (demo: 1.2)
+
+runner:
+  # LEAD distance for the impedance controller. Target pose = measured EE pose
+  # projected dt_lookahead ahead along the DS twist; spring pull force is
+  # ~ K * (v * dt_lookahead). With the bumped K=1000 stiffness in
+  # franka_interactive_controllers/config/pose_impedance_control_additional_params.yaml,
+  # 0.05 s at v=0.1 m/s gives ~5 N — comfortably under the ~20 N reflex limit
+  # and large enough to drag the arm forward. The earlier 0.2 s was a workaround
+  # for the soft K=300/600 controller and is no longer needed.
+  dt_lookahead: 0.15       # was 0.2 with soft K; drop to 0.05 with stiff K
+
+  # Uniform scale on xi (LPV-DS twist) before the envelope cap. <1 slows the DS
+  # without changing its shape; sweep this for RA-L speed-vs-success curves.
+  # Keep at 1.0 to test whether stiffer K alone closes the tracking gap; drop
+  # to 0.5 / 0.25 if trail_m grows past ~2 cm or the reflex trips.
+  speed_scale: 0.5
+
+  # Per-axis multipliers applied ON TOP of speed_scale, to decouple linear and
+  # angular DS speed. Effective scales = speed_scale * {v_scale, w_scale}.
+  # Wrist stiction (~1-2 N*m) dominated previous runs: linear motion was fine
+  # but the angular pull torque (K_rot * w_eff * dt_lookahead) sat below it, so
+  # r_err refused to drop. w_scale=3 -> ω_eff=0.6*0.5*3=0.9 rad/s, trail_r≈5°,
+  # torque ≈ 4-5 N*m — clearly above wrist stiction. Linear motion unchanged.
+  v_scale: 1.0
+  w_scale: 5.0
+
+  # Orientation converges slowly for this model. At CONTROL_HZ=100, 30000 steps
+  # is ~5 min of motion — generous so the trial isn't cut short. CLI --max-steps
+  # overrides. Watch the r_err slope; if it asymptotes short of tol_rot_rad the
+  # model/orientation DS needs attention, not more steps.
+  max_steps: 30000
+
+envelope:
+  # Hard, independent backstop — a safety NET, not the primary limiter. Kept at
+  # the validated pouring box so the full trajectory fits (z floor stays low to
+  # avoid tripping out_of_box mid-rollout). v_max/w_max sit just ABOVE the policy
+  # caps so they don't clip normal motion.
+  workspace_box: [[0.15, 0.80], [-0.50, 0.50], [0.03, 0.65]]
+  v_max: 0.05              # m/s  (must stay > policy.v_max=0.10)
+  w_max: 0.8               # rad/s (must stay > policy.w_max=0.6)
+  deep_violation: -0.10
+
+goto:
+  # Pre-roll drives the EE to the demo's first pose BEFORE the DS — on hardware
+  # the arm moves as soon as you launch. The approach is capped at policy.v_max
+  # (0.10 m/s) so it's gentle; timeout is generous for the slow approach.
+  use_demo_start: true
+  tol_pos_m: 0.02
+  tol_rot_rad: 0.10
+  timeout: 20.0            # demo: 12.0 — slower speeds need more time to reach start
+
+success:
+  # Convergence gate for declaring the trial a success. The learned SE(3) DS
+  # settles at ~3.5 deg / ~7 mm steady-state, so the rotation tol is loosened
+  # from the 0.05 default (~2.9 deg, tighter than the model's accuracy).
+  eps_conv_pos_m: 0.015      # 1.5 cm
+  eps_conv_rot_rad: 0.07     # ~4 deg

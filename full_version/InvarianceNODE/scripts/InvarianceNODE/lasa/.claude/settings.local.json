@@ -1,0 +1,18 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(where matlab *)",
+      "Read(//c/Program Files/**)",
+      "Read(//c/Program Files \\(x86\\)/**)",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"debug_phi\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"test_star_on_manifold_modulation\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"dump_inputs\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"sweep\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"probe\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"find_formula\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"find_formula4\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"find_formula5\")",
+      "Bash(\"D:/Matlab/R2023a/bin/matlab.exe\" -batch \"find_formula6\")"
+    ]
+  }
+}

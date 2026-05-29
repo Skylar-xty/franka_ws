@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<!--
+Wrap kinesthetic teaching + rosbag record. After launch, hand-guide
+the arm; the bag captures FrankaState at full rate. Stop with Ctrl-C
+and convert via:
+
+  python -m franka.scripts.rosbag_to_npz \
+      --bag $(arg out_bag) \
+      --out demos/<name>.npz
+
+Usage:
+  roslaunch franka record_demo.launch \
+      out_bag:=$(rospack find franka)/../demos/reach_001.bag
+-->
+<launch>
+
+  <arg name="out_bag" default="$(env HOME)/demo.bag"/>
+  <arg name="duration" default="60"/>
+
+  <!-- Gravity comp, zero-resistance kinesthetic teaching -->
+  <include file="$(find franka_interactive_controllers)/launch/joint_gravity_compensation_controller.launch"/>
+
+  <!-- Record FrankaState (1 kHz) -->
+  <node pkg="rosbag" type="record" name="recorder"
+        args="-O $(arg out_bag)
+              --duration=$(arg duration)
+              /franka_state_controller/franka_states"
+        output="screen"/>
+
+</launch>

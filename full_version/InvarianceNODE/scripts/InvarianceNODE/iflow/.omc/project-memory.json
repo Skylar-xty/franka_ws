@@ -1,0 +1,144 @@
+{
+  "version": "1.0.0",
+  "lastScanned": 1777656681463,
+  "projectRoot": "/Users/stav.42/f_lab/InvarianceNODE/iflow",
+  "techStack": {
+    "languages": [
+      {
+        "name": "Python",
+        "version": null,
+        "confidence": "high",
+        "markers": [
+          "requirements.txt"
+        ]
+      }
+    ],
+    "frameworks": [],
+    "packageManager": "pip",
+    "runtime": null
+  },
+  "build": {
+    "buildCommand": null,
+    "testCommand": null,
+    "lintCommand": null,
+    "devCommand": null,
+    "scripts": {}
+  },
+  "conventions": {
+    "namingStyle": null,
+    "importStyle": null,
+    "testPattern": null,
+    "fileOrganization": null
+  },
+  "structure": {
+    "isMonorepo": false,
+    "workspaces": [],
+    "mainDirectories": [
+      "examples",
+      "tests"
+    ],
+    "gitBranches": {
+      "defaultBranch": "main",
+      "branchingStrategy": null
+    }
+  },
+  "customNotes": [],
+  "directoryMap": {
+    "data": {
+      "path": "data",
+      "purpose": "Data files",
+      "fileCount": 0,
+      "lastAccessed": 1777656681430,
+      "keyFiles": []
+    },
+    "examples": {
+      "path": "examples",
+      "purpose": "Example code",
+      "fileCount": 4,
+      "lastAccessed": 1777656681435,
+      "keyFiles": [
+        "train_drums.py",
+        "train_iros.py",
+        "train_lasa.py",
+        "train_pouring.py"
+      ]
+    },
+    "iflow": {
+      "path": "iflow",
+      "purpose": null,
+      "fileCount": 1,
+      "lastAccessed": 1777656681444,
+      "keyFiles": [
+        "__init__.py"
+      ]
+    },
+    "tests": {
+      "path": "tests",
+      "purpose": "Test files",
+      "fileCount": 0,
+      "lastAccessed": 1777656681445,
+      "keyFiles": []
+    },
+    "examples/test": {
+      "path": "examples/test",
+      "purpose": "Test files",
+      "fileCount": 5,
+      "lastAccessed": 1777656681447,
+      "keyFiles": [
+        "dynamics_forward_backward.py",
+        "test_continuous_dynamic_flow.py",
+        "test_linear_stochastic_dynamics.py"
+      ]
+    },
+    "iflow/utils": {
+      "path": "iflow/utils",
+      "purpose": "Utility functions",
+      "fileCount": 4,
+      "lastAccessed": 1777656681448,
+      "keyFiles": [
+        "__init__.py",
+        "generic.py",
+        "math.py"
+      ]
+    }
+  },
+  "hotPaths": [
+    {
+      "path": "README.md",
+      "accessCount": 1,
+      "lastAccessed": 1777656839266,
+      "type": "file"
+    },
+    {
+      "path": "Imitation.pdf",
+      "accessCount": 1,
+      "lastAccessed": 1777656839441,
+      "type": "file"
+    },
+    {
+      "path": "examples/train_lasa.py",
+      "accessCount": 1,
+      "lastAccessed": 1777657024433,
+      "type": "file"
+    },
+    {
+      "path": "iflow/visualization/__init__.py",
+      "accessCount": 1,
+      "lastAccessed": 1777657031277,
+      "type": "file"
+    },
+    {
+      "path": "iflow/visualization/visualize_trajectories.py",
+      "accessCount": 1,
+      "lastAccessed": 1777657032403,
+      "type": "file"
+    },
+    {
+      "path": "requirements.txt",
+      "accessCount": 1,
+      "lastAccessed": 1777657032752,
+      "type": "file"
+    }
+  ],
+  "userDirectives": []
+}

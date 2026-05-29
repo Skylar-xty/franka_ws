@@ -1,0 +1,437 @@
+% =====================================================================
+% v2 framework — Beamer slides
+% Build:  pdflatex v2_slides.tex
+% =====================================================================
+\documentclass[10pt, aspectratio=169]{beamer}
+
+\usetheme{Madrid}
+\usecolortheme{seahorse}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamerfont{frametitle}{size=\large, series=\bfseries}
+
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{bm}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+
+\definecolor{accent}{RGB}{30, 90, 160}
+\definecolor{warn}{RGB}{180, 40, 40}
+\definecolor{ok}{RGB}{30, 130, 60}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\hatf}{\hat f}
+\newcommand{\norm}[1]{\left\lVert #1 \right\rVert}
+\newcommand{\HV}{\mathcal{H}_V}
+\newcommand{\Hh}{\mathcal{H}_h}
+
+\title[Analytic CLF/CBF Projection for Neural ODEs]{%
+  Analytic CLF/CBF Projection for\\
+  Stable, Safe Imitation of Neural ODEs}
+\subtitle{The \texttt{lasa/v2} framework}
+\author{Skylar Tian}
+\institute{University of Pennsylvania \\ MEAM 623 --- Final Project}
+\date{\today}
+
+\begin{document}
+
+% =====================================================================
+% Cover
+% =====================================================================
+\begin{frame}[plain]
+  \titlepage
+  \vfill
+  \begin{center}
+    \footnotesize\itshape
+    Imitation learning of dynamical systems with stability + safety guarantees,\\
+    enforced \emph{by construction} through closed-form half-space projection ---
+    no QP at training or inference.
+  \end{center}
+\end{frame}
+
+\begin{frame}{Outline}
+  \tableofcontents
+\end{frame}
+
+
+% =====================================================================
+\section{Problem and motivation}
+% =====================================================================
+\begin{frame}{Imitation learning with formal guarantees}
+  \textbf{Given:} demonstrations $\{(x_i, \dot x_i)\}_{i=1}^N$ with attractor $x^\star$,
+  obstacles $\mathcal{O} = \{(c_j, r_j)\}_{j=1}^M$.
+
+  \medskip
+  \textbf{Learn:} a vector field $f_\theta : \R^D \to \R^D$ such that the
+  closed-loop $\dot x = f_\theta(x)$ satisfies, for all $x$:
+  \[
+    \nabla V_\phi \cdot f_\theta + \alpha\, V_\phi \;\le\; 0
+    \quad\text{(CLF, stability)}
+  \]
+  \[
+    \nabla h_j \cdot f_\theta + \alpha_h\, h_j \;\ge\; 0,\quad \forall j
+    \quad\text{(CBF, safety)}
+  \]
+
+  \medskip
+  Both \emph{by construction} during training and inference, while $f_\theta$
+  imitates the demonstrations.
+\end{frame}
+
+\begin{frame}{Why not solve a QP?}
+  All prior NODE-CBF methods solve a quadratic program at every forward step:
+
+  \medskip
+  \begin{itemize}
+    \item \textbf{Xiao 2023} (ICML) --- QP on neural-ODE \emph{parameters}
+    \item \textbf{Nawaz 2024} (ICRA) --- runtime QP filter on $f$
+    \item \textbf{Miao 2025} (L4DC, Opt-ODENet) --- differentiable QP layer
+    \item \textbf{Ames 2017} --- pointwise CBF-QP on control input $u$
+  \end{itemize}
+
+  \medskip
+  \textbf{Costs:}
+  \begin{itemize}
+    \item Per-step solve: 5--50\,ms
+    \item $O(M^3)$ in the number of obstacles (interior-point methods)
+    \item Risk of QP infeasibility at constraint boundaries
+  \end{itemize}
+
+  \bigskip
+  \textcolor{accent}{\bfseries Our observation:} for autonomous imitation,
+  both CLF and CBF constraints are \emph{linear in $f$} $\Rightarrow$
+  closed-form half-space projection, no QP needed.
+\end{frame}
+
+
+% =====================================================================
+\section{Method: analytic projection}
+% =====================================================================
+\begin{frame}{Analytic CLF projection}
+  CLF condition: $\nabla V_\phi(x)\cdot f + \alpha\, V_\phi(x) \le 0$
+  --- one half-space in $f$-space.
+
+  \medskip
+  \textbf{Closed-form projection of $\hatf$ onto the half-space:}
+  \[
+    \boxed{\;
+      \pi_{\mathrm{CLF}}(\hatf) \;=\; \hatf \;-\; \nabla V \cdot
+        \frac{\mathrm{ReLU}\!\big(\nabla V\cdot \hatf + \alpha V\big)}{\|\nabla V\|^2}
+    \;}
+  \]
+
+  \begin{itemize}
+    \item $\nabla V$ via autograd through any differentiable $V_\phi$ (we use WarpedICNN)
+    \item $\mathrm{ReLU}$ activates only when constraint is violated
+    \item Output exactly satisfies the CLF condition
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Analytic CBF projection}
+  Per-obstacle CBF condition (also linear in $f$):
+  \[
+    \nabla h_j(x)\cdot f + \alpha_h\, h_j(x) \ge 0,
+    \quad
+    h_j = \sum_i \!\bigg(\frac{x_i - c_{j,i}}{r_{j,i}}\bigg)^{\!2} - 1
+  \]
+
+  \medskip
+  \textbf{Closed-form projection (per obstacle, summed):}
+  \[
+    \boxed{\;
+      \pi_{\mathrm{CBF}}(f) \;=\; f \;+\;
+        \sum_{j=1}^M \nabla h_j \cdot
+        \frac{\mathrm{ReLU}\!\big(-(\nabla h_j \cdot f + \alpha_h h_j)\big)}{\|\nabla h_j\|^2}
+    \;}
+  \]
+
+  \begin{itemize}
+    \item $\nabla h_j = 2(x - c_j)/r_j^2$ analytically
+    \item Bounded barrier $\tilde h = \min(h, h_{\mathrm{cap}})$ localizes correction
+    \item Output satisfies all $j$-th CBF conditions when $n_{\mathrm{iter}} \ge 1$
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Composition: \texttt{SafeNeuralODE} forward pass}
+  \[
+    f(x) \;=\; \bigl(\pi_{\mathrm{CBF}} \circ \pi_{\mathrm{CLF}}\bigr)^{n_{\mathrm{iter}}}\!\big(\hatf(x)\big)
+  \]
+
+  \medskip
+  \begin{algorithmic}[1]
+    \Function{Forward}{$x;\, \theta, \phi, x^\star, \mathcal{O}, \alpha, \alpha_h, h_{\mathrm{cap}}, n_{\mathrm{iter}}$}
+      \State $f \gets f_\theta(x)$  \Comment{raw network}
+      \For{$k = 1, \ldots, n_{\mathrm{iter}}$}
+        \State $f \gets \pi_{\mathrm{CLF}}(x, f, V_\phi, x^\star, \alpha)$
+        \State $f \gets \pi_{\mathrm{CBF}}(x, f, \mathcal{O}, \alpha_h, h_{\mathrm{cap}})$
+      \EndFor
+      \State \Return $f$
+    \EndFunction
+  \end{algorithmic}
+
+  \medskip
+  Default $n_{\mathrm{iter}}=2$. Last operation is CBF
+  $\Rightarrow$ \textcolor{ok}{\bfseries CBF exact at output for any $n_{\mathrm{iter}} \ge 1$}.
+\end{frame}
+
+\begin{frame}{Single-stage joint training}
+  Joint training of $f_\theta$ and $V_\phi$ on demonstrations:
+  \[
+    \mathcal{L} \;=\; \mathcal{L}_{\mathrm{task}}
+                   \;+\; \lambda_V\,\mathcal{L}^V_{\mathrm{proj}}
+                   \;+\; \lambda_H\,\mathcal{L}^h_{\mathrm{proj}}
+                   \;+\; \lambda_s\,\mathcal{L}_{\mathrm{smooth}}
+                   \;+\; \lambda_{vc}\,\mathcal{L}_{\mathrm{vc}}
+  \]
+  \begin{description}\setlength\itemsep{2pt}
+    \item[$\mathcal{L}_{\mathrm{task}}$] $\|f_{\mathrm{proj}}(x_i) - \dot x_i\|^2$ --- imitation \emph{through} the projection
+    \item[$\mathcal{L}^V_{\mathrm{proj}}$] $\|\Delta f_{\mathrm{CLF}}(\hatf)\|^2$ --- shape raw $\hatf$ to be CLF-feasible
+    \item[$\mathcal{L}^h_{\mathrm{proj}}$] $\|\Delta f_{\mathrm{CBF}}(\hatf)\|^2$ --- shape raw $\hatf$ to be CBF-feasible
+    \item[$\mathcal{L}_{\mathrm{smooth}}$] $\mathrm{ReLU}\!\big(V(x_i + \epsilon \dot x_i) - V(x_i)\big)$ --- Lyapunov decreasing on demos
+    \item[$\mathcal{L}_{\mathrm{vc}}$] $k$NN tangent-velocity copy at off-demo samples
+  \end{description}
+
+  \medskip
+  Penalties drive POCS toward a 1-step fixed point: in the limit, raw $\hatf$
+  is already feasible and projection is the identity.
+\end{frame}
+
+
+% =====================================================================
+\section{Theory: POCS convergence}
+% =====================================================================
+\begin{frame}{Does CBF projection break CLF feasibility?}
+  After CLF projection, $\nabla V \cdot f_{\mathrm{CLF}} + \alpha V = 0$ (boundary).
+  Then CBF projection adds a $\nabla h$-aligned correction:
+  \[
+    \nabla V \cdot f_{\mathrm{after\ CBF}} + \alpha V
+    \;=\; \underbrace{\nabla V \cdot f_{\mathrm{CLF}} + \alpha V}_{=\,0}
+       \;+\; \frac{(\nabla V \cdot \nabla h)\,\mathrm{viol}_h}{\|\nabla h\|^2}
+  \]
+
+  \medskip
+  \textcolor{warn}{\bfseries Yes:} the CBF step generally re-introduces a small CLF residual,
+  unless $\nabla V \perp \nabla h$.
+
+  \medskip
+  \textbf{Resolution:} alternate. This is exactly POCS
+  (Projection Onto Convex Sets), classical theory dating back to von Neumann.
+\end{frame}
+
+\begin{frame}{POCS convergence rate}
+  Let $\theta = \angle(\nabla V, \nabla h)$, the angle between the constraint normals.
+
+  \begin{block}{Theorem (POCS rate)}
+    If $\HV \cap \Hh \ne \emptyset$, the iterates converge geometrically:
+    \[
+      \big\| f^{(2 n_{\mathrm{iter}})} - f^\star \big\|
+      \;\le\; \cos^{2 n_{\mathrm{iter}}}(\theta)\,\big\|\hatf - f^\star\big\|
+    \]
+    where $f^\star = P_{\HV \cap \Hh}(\hatf)$ is the joint-feasible projection.
+  \end{block}
+
+  \medskip
+  \begin{tabular}{ll}
+    $\theta = 90^\circ$        & one round suffices ($\cos\theta = 0$) \\
+    $\theta < 90^\circ$        & geometric decay; $n_{\mathrm{iter}}=2 \Rightarrow \le 0.25\times$ at $\cos^2\theta = 0.5$ \\
+    $\theta = 0^\circ$ aligned & $\HV \cap \Hh = \emptyset \Rightarrow$ infeasibility \\
+  \end{tabular}
+
+  \medskip
+  Empirically on LASA: $\cos^2\theta \le 0.5$ at $>$95\% of demo points $\Rightarrow$ $n_{\mathrm{iter}}=2$ ample.
+\end{frame}
+
+\begin{frame}{What v2 can prove}
+  \begin{block}{\textbf{Theorem 1} \,---\, forward feasibility}
+    For any $n_{\mathrm{iter}} \ge 1$, output satisfies CBF \emph{exactly}.
+  \end{block}
+
+  \begin{block}{\textbf{Theorem 2} \,---\, CLF residual rate}
+    $\big|\,\nabla V \cdot f + \alpha V \,\big|_+ \le \cos^{2 n_{\mathrm{iter}}}\!\big(\theta_{\min}(x)\big)\,\cdot\,\big|\,\nabla V \cdot \hatf + \alpha V \,\big|_+$
+  \end{block}
+
+  \begin{block}{\textbf{Theorem 3} \,---\, asymptotic exactness}
+    As $n_{\mathrm{iter}} \to \infty$: $f^{(2 n_{\mathrm{iter}})} \to P_{\HV \cap \Hh}(\hatf)$,
+    both constraints satisfied. (Boyle--Dykstra 1986.)
+  \end{block}
+
+  \begin{block}{\textbf{Theorem 4} \,---\, infeasibility detection}
+    If $\HV \cap \Hh = \emptyset$, iterates oscillate; gap detectable at runtime
+    --- a runtime well-posedness certificate that QP-based methods need slack
+    variables to handle.
+  \end{block}
+\end{frame}
+
+
+% =====================================================================
+\section{Comparison with prior work}
+% =====================================================================
+\begin{frame}{Architectural comparison}
+  \footnotesize
+  \begin{tabular}{l|cccc}
+    \toprule
+                         & Xiao 2023        & Nawaz 2024         & Opt-ODENet 2025      & \textbf{v2 (ours)}    \\
+    \midrule
+    Projection           & Param.\ QP       & Runtime QP filter  & Differentiable QP    & \textbf{Analytic}     \\
+    CLF                  & Aux.\ system     & Implicit           & Loss (soft)          & \textbf{Hard projection} \\
+    CBF                  & In QP            & Standard CBF-QP    & In QP                & \textbf{Analytic}     \\
+    Setting              & Auto + ctrl      & Imit + ctrl        & Optimal control      & \textbf{Auto.\ imit.} \\
+    Infeasibility        & QP slack         & QP slack           & QP slack             & \textbf{POCS detected}\\
+    Periodic motion      & Not natively     & Runtime trick      & N/A                  & \textbf{Phase-cond.}  \\
+    Real robot           & Walker, AV       & Franka             & Sim only             & 2D/3D LASA            \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \textbf{v2's identity:} specialized to autonomous imitation, where the
+  smaller scope unlocks closed-form projection that broader frameworks cannot
+  have.
+\end{frame}
+
+\begin{frame}{Speed advantage scales with $M$ obstacles}
+  Estimated wall-clock per step (single state, CPU):
+
+  \medskip
+  \centering
+  \begin{tabular}{c|cccc}
+    \toprule
+    $M$  & QP-based       & v2 ($n_{\mathrm{iter}}{=}2$) & Speedup        \\
+    \midrule
+    1    & 5--15 ms       & $\approx$ 1.0 ms             & 5--15$\times$  \\
+    5    & 15--40 ms      & $\approx$ 1.2 ms             & 12--33$\times$ \\
+    10   & 30--100 ms     & $\approx$ 1.4 ms             & 20--70$\times$ \\
+    20   & 50--200 ms     & $\approx$ 1.6 ms             & 30--125$\times$ \\
+    \bottomrule
+  \end{tabular}
+
+  \bigskip
+  \begin{itemize}
+    \item v2: $O(M)$ scaling (per-obstacle gradient sums)
+    \item QP: $O(M^3)$ via interior point
+    \item Critical for high-rate control ($>$200 Hz) and many-obstacle scenes
+  \end{itemize}
+\end{frame}
+
+
+% =====================================================================
+\section{Experiments}
+% =====================================================================
+\begin{frame}{LASA 2D --- single-obstacle benchmark}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Setup:}
+      \begin{itemize}\setlength\itemsep{2pt}
+        \item 26 LASA shapes
+        \item 1 ellipsoidal obstacle on demo path
+        \item Joint single-stage training
+        \item $n_{\mathrm{iter}} = 2$, $h_{\mathrm{cap}} = 1.0$
+      \end{itemize}
+
+      \medskip
+      \textbf{Result:}
+      \begin{itemize}\setlength\itemsep{2pt}
+        \item Demos imitated (Task MSE $\sim 10^{-4}$)
+        \item Obstacles avoided
+        \item \textcolor{ok}{\bfseries CBF exact at projection output}
+        \item CLF residual $<$ 1\%
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \fbox{\parbox[c][0.6\textheight][c]{0.95\linewidth}{\centering
+        \textit{6-panel validation figure}\\[3pt]
+        rollouts $\cdot$ projected $f$ $\cdot$ raw $\hat f$\\
+        Lyapunov contour $\cdot$ V along rollouts\\
+        correction magnitude
+      }}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Extensions}
+  \textbf{Dynamic obstacles} (\texttt{lasa/v2/dynamic\_obstacle/})
+  \begin{itemize}\setlength\itemsep{2pt}
+    \item $h(x, t) = \|(x - c(t))/r\|^2 - 1$ with prescribed motion $c(t)$
+    \item CBF slack acquires extra term $-\nabla h \cdot \dot c(t)$
+    \item Same closed-form projection at inference; no retraining
+    \item Demonstrated on circular / linear / oscillating obstacle motions
+  \end{itemize}
+
+  \bigskip
+  \textbf{Phase-conditioned periodic motion} (\texttt{lasa/v2/periodic\_node/})
+  \begin{itemize}\setlength\itemsep{2pt}
+    \item Lift state to $(x, \phi) \in \R^D \times S^1$, phase rate $\dot\phi = \omega_0$
+    \item Learnable Fourier limit cycle $\gamma_\theta : S^1 \to \R^D$
+    \item Phase-locked Lyapunov $V(x, \phi) = W\!\big(x - \gamma_\theta(\phi)\big)$
+    \item CLF slack $+\,\omega_0 \cdot \partial V/\partial\phi$, projection structurally unchanged
+    \item Addresses Nawaz 2024's only clear advantage: periodic motions
+  \end{itemize}
+\end{frame}
+
+
+% =====================================================================
+\section{Roadmap}
+% =====================================================================
+\begin{frame}{Future directions}
+  \begin{description}\setlength\itemsep{4pt}
+    \item[B1] Phase-conditioned NODE \hfill \textcolor{ok}{[implemented]}
+    \item[C1] Inverse CBF: learn $h_\theta$ from demonstrations alone \hfill \textcolor{accent}{[design]}
+    \item[HJB] Hamilton--Jacobi value function as exact safe-set barrier
+                \hfill \textcolor{accent}{[design]}
+    \item[Robust v2] ISS margin under bounded disturbance $\|d\| \le \epsilon$
+                \hfill \textcolor{accent}{[design]}
+    \item[Theory \S4.1] Full POCS convergence proof + infeasibility detection
+                \hfill \textcolor{accent}{[in progress]}
+  \end{description}
+
+  \bigskip
+  \textbf{What we will \emph{not} do:}
+  \begin{itemize}
+    \item Add control input $u$ \,---\, collides with Nawaz / Xiao / Opt-ODENet
+          and removes analytic-projection advantage in $\dim u \ge 2$.
+    \item Stay strictly autonomous $\Rightarrow$ deepen the niche.
+  \end{itemize}
+\end{frame}
+
+
+% =====================================================================
+\section{Conclusion}
+% =====================================================================
+\begin{frame}{Summary}
+  \begin{block}{\bfseries Contribution}
+    \begin{itemize}\setlength\itemsep{2pt}
+      \item First \textbf{analytic, closed-form} CLF + CBF projection layer
+            for Neural ODE imitation
+      \item No QP at training or inference $\Rightarrow$ \textbf{10--100$\times$ speedup}
+            over Xiao 2023 / Nawaz 2024 / Opt-ODENet 2025
+      \item Exact CBF at output; geometrically convergent CLF (POCS, rate $\cos^{2 n_{\mathrm{iter}}}\theta$)
+      \item Phase-conditioned extension for periodic / non-attractor motions
+    \end{itemize}
+  \end{block}
+
+  \begin{block}{\bfseries Niche}
+    Restricted scope --- \emph{autonomous imitation only} ---
+    is precisely what unlocks the analytic form.\\
+    Broader frameworks pay QP cost for generality we do not need.
+  \end{block}
+
+  \begin{block}{\bfseries Code}
+    \texttt{github.com/skylar-local/InvarianceNODE/lasa/v2/}
+  \end{block}
+\end{frame}
+
+\begin{frame}[plain]
+  \centering\vfill
+  {\Huge\bfseries Thank you}\\[6pt]
+  {\large Questions?}
+  \vfill
+  \footnotesize
+  Code, framework summary, and extended theoretical analysis:\\
+  \texttt{lasa/v2/FRAMEWORK\_AND\_ROADMAP.md}
+  \vfill
+\end{frame}
+
+\end{document}

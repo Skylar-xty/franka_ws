@@ -1,0 +1,844 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="" xml:lang="">
+<head>
+  <meta charset="utf-8" />
+  <meta name="generator" content="pandoc" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes" />
+  <meta name="author" content="Project summary — InvarianceNODE / iflow" />
+  <meta name="dcterms.date" content="2026-05-02" />
+  <title>Stable, Safe Imitation of Neural ODEs</title>
+  <style>
+    code{white-space: pre-wrap;}
+    span.smallcaps{font-variant: small-caps;}
+    div.columns{display: flex; gap: min(4vw, 1.5em);}
+    div.column{flex: auto; overflow-x: auto;}
+    div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+    /* The extra [class] is a hack that increases specificity enough to
+       override a similar rule in reveal.js */
+    ul.task-list[class]{list-style: none;}
+    ul.task-list li input[type="checkbox"] {
+      font-size: inherit;
+      width: 0.8em;
+      margin: 0 0.8em 0.2em -1.6em;
+      vertical-align: middle;
+    }
+  </style>
+  <link rel="stylesheet" href="data:text/css,body{max-width:850px;margin:2.5em auto;padding:0 1.5em;font-family:Charter,Georgia,serif;line-height:1.55;color:%23222}h1{border-bottom:2px solid %23333;padding-bottom:.3em;margin-top:1.6em}h2{margin-top:1.4em;color:%23222}h3{color:%23444}code{background:%23f3f3f3;padding:.1em .3em;border-radius:3px}pre{background:%23f7f7f7;padding:.8em;border-radius:5px;overflow-x:auto;font-size:.85em;line-height:1.35}table{border-collapse:collapse;margin:1em auto}th,td{border:1px solid %23bbb;padding:.4em .7em;text-align:left;font-size:.9em}th{background:%23eef}blockquote{border-left:3px solid %23999;padding-left:1em;color:%23555}.MathJax{font-size:.95em!important}" />
+  <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+  <script
+  src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-chtml-full.js"
+  type="text/javascript"></script>
+</head>
+<body>
+<header id="title-block-header">
+<h1 class="title">Stable, Safe Imitation of Neural ODEs</h1>
+<p class="subtitle">Theoretical foundation, reachability machinery, and
+per-system implementations</p>
+<p class="author">Project summary — InvarianceNODE / iflow</p>
+<p class="date">2026-05-02</p>
+</header>
+<h1 id="part-i-theoretical-foundation">Part I — Theoretical
+Foundation</h1>
+<p>The whole project sits on the framework laid out in <em>Stable, Safe
+Imitation of Neural ODEs</em>. This part summarizes that framework
+before the implementation tracks.</p>
+<h2 id="problem-statement">1. Problem statement</h2>
+<p>We have demonstrations <span class="math inline">\(\{(x_i, \dot
+x_i)\}_{i=1}^N \subset \mathbb{R}^D\)</span> converging to an attractor
+<span class="math inline">\(x^*\)</span>, and a fixed obstacle set <span
+class="math inline">\(\mathcal{O} = \{(c_j, r_j)\}_{j=1}^M\)</span>
+(centres + radii). We want to learn a vector field <span
+class="math inline">\(f_\theta : \mathbb{R}^D \to \mathbb{R}^D\)</span>
+such that the closed-loop <span class="math inline">\(\dot x =
+f_\theta(x)\)</span> satisfies, for <strong>every</strong> <span
+class="math inline">\(x \in \mathbb{R}^D\)</span>:</p>
+<p><span class="math display">\[\nabla V_\phi \cdot f_\theta \,+\,
+\alpha\,V_\phi \;\le\; 0 \qquad\text{(CLF — stability)}\]</span> <span
+class="math display">\[\nabla h_j \cdot f_\theta \,+\, \alpha_h\,h_j
+\;\ge\; 0,\qquad \forall j \qquad\text{(CBF — safety)}\]</span></p>
+<p>Both constraints must hold <strong>by construction</strong> during
+training and inference, while <span
+class="math inline">\(f_\theta\)</span> still imitates the
+demonstrations. Here <span class="math inline">\(V_\phi\)</span> is a
+learnable Lyapunov function and <span class="math inline">\(h_j(x) = \|x
+- c_j\|^2 - r_j^2\)</span> are the per-obstacle pointwise safety
+functions.</p>
+<h2 id="the-two-projections-closed-form">2. The two projections (closed
+form)</h2>
+<h3 id="clf-projection-manek-kolter">2.1 CLF projection —
+Manek-Kolter</h3>
+<p>For any candidate vector field <span class="math inline">\(\hat
+f\)</span>, the CLF projection <span
+class="math display">\[\boxed{\;\pi_{\text{CLF}}(\hat f) \;=\; \hat f
+\,-\, \nabla V \cdot \frac{\mathrm{ReLU}\bigl(\nabla V^\top \hat f +
+\alpha V\bigr)}{\|\nabla V\|^2}\;}\]</span> returns the
+<strong>closest</strong> vector to <span class="math inline">\(\hat
+f\)</span> (in <span class="math inline">\(\ell^2\)</span>) that
+satisfies <span class="math inline">\(\nabla V^\top \cdot + \alpha V \le
+0\)</span>. Single linear inequality → KKT closed form.</p>
+<h3 id="cbf-projection-multi-obstacle">2.2 CBF projection —
+multi-obstacle</h3>
+<p>For <span class="math inline">\(M\)</span> obstacle constraints
+simultaneously: <span
+class="math display">\[\boxed{\;\pi_{\text{CBF}}(f) \;=\; f \,+\,
+\sum_{j=1}^M \nabla h_j \cdot \frac{\mathrm{ReLU}\bigl(-(\nabla h_j^\top
+f + \alpha_h\,h_j)\bigr)}{\|\nabla h_j\|^2}\;}\]</span> This applies a
+correction <em>per obstacle</em> whose constraint is currently violated;
+correction magnitudes are non-negative and aligned with <span
+class="math inline">\(\nabla h_j\)</span> (outward).</p>
+<h2 id="composition-safeneuralode-forward-pass">3. Composition —
+<code>SafeNeuralODE</code> forward pass</h2>
+<p>Each projection by itself enforces only its own constraint. Their
+composition cycles between feasibility sets, in the spirit of
+<strong>Projection Onto Convex Sets (POCS)</strong>:</p>
+<p><span class="math display">\[\boxed{\;f(x) \;=\;
+\bigl(\pi_{\text{CBF}} \circ
+\pi_{\text{CLF}}\bigr)^{n_{\text{iter}}}\!\bigl(\hat
+f(x)\bigr)\;}\]</span></p>
+<pre><code>function FORWARD(x; θ, φ, x*, O, α, α_h, h_cap, n_iter):
+    f ← f_θ(x)                                  ▷ raw network
+    for k = 1, …, n_iter do
+        f ← π_CLF(x, f, V_φ, x*, α)
+        f ← π_CBF(x, f, O, α_h, h_cap)
+    end for
+    return f</code></pre>
+<p>Default <span class="math inline">\(n_{\text{iter}} = 2\)</span>.
+Because the <strong>last</strong> operation is CBF, the safety
+constraint is exact at the output for any <span
+class="math inline">\(n_{\text{iter}} \ge 1\)</span>.</p>
+<h2 id="single-stage-joint-training">4. Single-stage joint training</h2>
+<p><span class="math inline">\(f_\theta\)</span> and <span
+class="math inline">\(V_\phi\)</span> are trained
+<strong>simultaneously</strong> on the demonstrations:</p>
+<p><span class="math display">\[\boxed{\;\mathcal{L} \;=\;
+\mathcal{L}_{\text{task}} \,+\, \lambda_V\,\mathcal{L}_{\text{proj}}^V
+\,+\, \lambda_H\,\mathcal{L}_{\text{proj}}^h \,+\,
+\lambda_s\,\mathcal{L}_{\text{smooth}} \,+\,
+\lambda_{vc}\,\mathcal{L}_{vc}\;}\]</span></p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Term</th>
+<th>Definition</th>
+<th>Purpose</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><span class="math inline">\(\mathcal{L}_{\text{task}}\)</span></td>
+<td><span class="math inline">\(\|f_{\text{proj}}(x_i) - \dot
+x_i\|^2\)</span></td>
+<td>Imitate demos <em>through</em> the projection</td>
+</tr>
+<tr class="even">
+<td><span
+class="math inline">\(\mathcal{L}_{\text{proj}}^V\)</span></td>
+<td><span class="math inline">\(\|\Delta f_{\text{CLF}}(\hat
+f)\|^2\)</span></td>
+<td>Shape raw <span class="math inline">\(\hat f\)</span> to already be
+CLF-feasible</td>
+</tr>
+<tr class="odd">
+<td><span
+class="math inline">\(\mathcal{L}_{\text{proj}}^h\)</span></td>
+<td><span class="math inline">\(\|\Delta f_{\text{CBF}}(\hat
+f)\|^2\)</span></td>
+<td>Shape raw <span class="math inline">\(\hat f\)</span> to already be
+CBF-feasible</td>
+</tr>
+<tr class="even">
+<td><span
+class="math inline">\(\mathcal{L}_{\text{smooth}}\)</span></td>
+<td><span class="math inline">\(\mathrm{ReLU}\bigl(V(x_i + \epsilon\dot
+x_i) - V(x_i)\bigr)\)</span></td>
+<td><span class="math inline">\(V_\phi\)</span> decreasing along
+demonstration directions</td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">\(\mathcal{L}_{vc}\)</span></td>
+<td>kNN-weighted <span class="math inline">\(\|f(x_{\text{off}}) -
+v_{\text{nn}}\|^2\)</span></td>
+<td>Tangent-velocity copy at off-demo samples</td>
+</tr>
+</tbody>
+</table>
+<p>Penalties drive POCS toward a <strong>1-step fixed point</strong>: in
+the limit, raw <span class="math inline">\(\hat f\)</span> is already
+feasible and the projection is the identity. So training time projection
+iterations don’t waste capacity, and inference time projection costs
+essentially zero.</p>
+<h2 id="backward-reachability-what-v-should-be">5. Backward reachability
+— what <span class="math inline">\(V\)</span> should be</h2>
+<p>The classical Hamilton-Jacobi reachability value is <span
+class="math display">\[V(x, t) \;=\; \min_{\tau \in [0, t]}\,\max_u\,
+h\bigl(x(\tau)\bigr).\]</span></p>
+<p>For infinite time, <span class="math inline">\(V(x) = V(x, \infty) =
+\min_{\tau \in [0, \infty)} \max_u h(x(\tau))\)</span> is the stationary
+solution of <span class="math display">\[\min\bigl[\,h(x) - V(x),\;\;
+\nabla V(x)^\top \dot x + \gamma\,V(x)\,\bigr] \;=\; 0,\]</span> but
+this stationary <span class="math inline">\(V\)</span> has nasty
+properties — discontinuities, level-set flatness — that make it hard to
+learn with a neural network.</p>
+<h3 id="two-simplifications-make-the-problem-tractable">5.1 Two
+simplifications make the problem tractable</h3>
+<ol type="1">
+<li><strong>No control variable</strong> (autonomous dynamics). The
+<span class="math inline">\(\max_u\)</span> disappears: <span
+class="math display">\[V(x) \;=\; \min_{\tau \in
+[0,\infty)}\,h\bigl(x(\tau)\bigr).\]</span></li>
+<li><strong>Lyapunov exponential stability</strong> <span
+class="math inline">\(\Rightarrow\)</span> trajectory reaches an <span
+class="math inline">\(\eta\)</span>-neighbourhood of <span
+class="math inline">\(x^*\)</span> in <strong>finite</strong> time <span
+class="math inline">\(T_{\text{fin}}\)</span>, after which it stays
+there. So <span class="math display">\[\boxed{\;V(x, \infty) \;\approx\;
+V(x, T_{\text{fin}}) \;=\; \min_{\tau \in
+[0,\,T_{\text{fin}}]}\,h\bigl(x(\tau)\bigr)\;}\]</span> exactly when
+<span class="math inline">\(\eta\)</span> is below the obstacle’s safety
+margin.</li>
+</ol>
+<p><strong>Insight 1.</strong> Show invariance for <span
+class="math inline">\(T_{\text{fin}}\)</span> ⇒ invariance forever.</p>
+<h3 id="exponential-stability-bookkeeping">5.2 Exponential-stability
+bookkeeping</h3>
+<p>By Stage-1 construction, <span class="math inline">\(\dot V_\phi \le
+-\alpha V_\phi\)</span> and <span class="math inline">\(c_1\|x\|^2 \le
+V_\phi(x) \le c_2\|x\|^2\)</span>, with <span
+class="math inline">\(c_1\)</span> a parameter of choice and <span
+class="math inline">\(c_2\)</span> fixed by the trained network. The
+time to reach the <span class="math inline">\(\eta\)</span>-ball is
+<span class="math display">\[\boxed{\;T_{\text{fin}}(x) \;=\;
+\frac{2}{\alpha}\,\ln\!\Bigl(\sqrt{c_2/c_1}\,\|x\|\,/\,\eta\Bigr)\;}\]</span></p>
+<h3 id="lyapunov-shadow-decomposition">5.3 Lyapunov-shadow
+decomposition</h3>
+<p>Pick <span class="math inline">\(V_{\text{crit}}\)</span> as the
+value of <span class="math inline">\(V_\phi\)</span> at any point on the
+obstacle boundary. Lyapunov monotonicity gives the diagram:</p>
+<ul>
+<li><strong>Inside the basin</strong> (<span
+class="math inline">\(V_\phi(x) &lt; V_{\text{crit}}\)</span>): the
+trajectory cannot reach a <span
+class="math inline">\(V_\phi\)</span>-level above <span
+class="math inline">\(V_{\text{crit}}\)</span>, hence cannot reach the
+obstacle. <strong>No collision possibility</strong>, and <span
+class="math inline">\(V\)</span> collapses to closed-form (the
+trajectory’s <span class="math inline">\(h\)</span> stays bounded below
+by Lyapunov decay).</li>
+<li><strong>Outside the basin</strong> (<span
+class="math inline">\(V_\phi(x) &gt; V_{\text{crit}}\)</span>): the
+trajectory could still pass near the obstacle. <strong><span
+class="math inline">\(V(x)\)</span> requires rollout-based
+learning</strong>.</li>
+</ul>
+<p><strong>Insight 2.</strong> Need to ensure safety only for points in
+the rollout region. Sample heavy there for learning <span
+class="math inline">\(V(x)\)</span>.</p>
+<h2 id="training-and-inference-for-v">6. Training and inference for
+<span class="math inline">\(V\)</span></h2>
+<p><strong>Training set.</strong> Sample <span
+class="math inline">\(x\)</span> in the rollout region. Roll out the
+projected <span class="math inline">\(f_\theta\)</span> until <span
+class="math inline">\(\|x(\tau) - x^*\| &lt; \eta\)</span> or <span
+class="math inline">\(\tau = T_{\text{fin}}\)</span>. Record <span
+class="math inline">\(\min_\tau h(x(\tau))\)</span>. Data pair: <span
+class="math inline">\((x,\;\min_\tau h(x(\tau)))\)</span>.</p>
+<p><strong>Loss.</strong> Plain MSE.</p>
+<p><strong>Modifications.</strong> kNN smoothing, variance penalization,
+or a Sobolev penalty on <span class="math inline">\(\nabla V\)</span> —
+for stable training and continuous <span class="math inline">\(\nabla
+V\)</span> (which is what the inference QP actually consumes).</p>
+<p><strong>Inference QP.</strong> Add a single linear constraint <span
+class="math inline">\(\dot V(x) \ge \beta V(x)\)</span> to the
+projection QP: <span class="math display">\[\min_u\,\tfrac12\|u\|^2
+\quad\text{s.t.}\quad \nabla V(x)^\top \bigl(f(x) + u\bigr) \;\ge\;
+-\gamma\,V(x)\]</span> with the same closed-form solution <span
+class="math display">\[u^*(x) \;=\; \nabla V \cdot \frac{\bigl[-\gamma V
+- \nabla V^\top f\bigr]_+}{\|\nabla V\|^2}.\]</span></p>
+<hr />
+<h1 id="part-ii-implementation-tracks-in-this-repository">Part II —
+Implementation tracks in this repository</h1>
+<p>The framework above is realized across several systems with different
+complexity. Each track answers the same questions — <em>what is <span
+class="math inline">\(V\)</span>? what is <span
+class="math inline">\(\nabla V\)</span>? how does the QP look?</em> —
+but with different machinery for the inner reachability
+minimization.</p>
+<h2 id="family-overview">7. Family overview</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Track</th>
+<th>System</th>
+<th><span class="math inline">\(V\)</span> computation</th>
+<th><span class="math inline">\(\nabla V\)</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>A. Linear DS</strong></td>
+<td><span class="math inline">\(\dot x = A(x-x^*)\)</span>, <span
+class="math inline">\(A\)</span> Hurwitz</td>
+<td>grid + Newton on transcendental <span
+class="math inline">\(g&#39;\)</span>, or closed-form quadratic for
+<span class="math inline">\(A=-\alpha I\)</span></td>
+<td>envelope, <span class="math inline">\(J=e^{A\tau^*}\)</span></td>
+</tr>
+<tr class="even">
+<td><strong>B. Spiral DS</strong></td>
+<td><span class="math inline">\(A = \begin{bmatrix}-\sigma &amp;
+\omega\\ -\omega &amp; -\sigma\end{bmatrix}\)</span></td>
+<td>grid + Newton with <span
+class="math inline">\(\tau\)</span>-warm-start</td>
+<td>envelope, <span
+class="math inline">\(J=e^{-\sigma\tau^*}R(-\omega\tau^*)\)</span></td>
+</tr>
+<tr class="odd">
+<td><strong>C. Eflow</strong></td>
+<td>learned <span class="math inline">\(\psi\)</span> + radial latent
+<span class="math inline">\(\dot y = -y/\|y\|\)</span></td>
+<td>closed-form 1-D projection in latent</td>
+<td>autograd through clamped <span
+class="math inline">\(\tau^*\)</span></td>
+</tr>
+<tr class="even">
+<td><strong>D. LASA Stage 1+2</strong></td>
+<td>NODE + ICNN Lyapunov + supervised SIREN <span
+class="math inline">\(V_\theta\)</span></td>
+<td>offline rollout (Region B) + closed-form <span
+class="math inline">\(h\)</span> (Region A)</td>
+<td>autograd <span class="math inline">\(\nabla V_\theta\)</span> +
+closed-form <span class="math inline">\(\nabla h\)</span></td>
+</tr>
+<tr class="odd">
+<td><strong>E. HOCBF</strong> (Xiao 2023)</td>
+<td>NODE with parameter-modification QP</td>
+<td>high-order CBF on <span class="math inline">\(h\)</span>
+directly</td>
+<td>analytic Lie derivatives</td>
+</tr>
+<tr class="even">
+<td><strong>F. Polyhedral</strong> (stochastic)</td>
+<td>ImitationFlow latent SDE</td>
+<td>MC + sigmoid surrogate over reach-tube rectangle</td>
+<td>autograd via envelope theorem</td>
+</tr>
+</tbody>
+</table>
+<p>The first three are <strong>online (training-free)</strong> — they
+exploit closed-form flows. The fourth is the <strong>paper headline
+pipeline</strong> with offline supervised regression realising the
+framework of Part I. The fifth is the original ICML-2023 baseline. The
+sixth is a new <strong>stochastic</strong> extension layered on top of
+ImitationFlow.</p>
+<hr />
+<h1 id="track-a-linear-ds-linearonline_hjb.py">8. Track A — Linear DS
+(<code>linear/online_hjb.py</code>)</h1>
+
+<h3>8.1 Setting</h3>
+<p>Closed-loop linear policy on a state <span class="math inline">\(x \in \mathbb R^n\)</span> with equilibrium <span class="math inline">\(x^* \in \mathbb R^n\)</span>:</p>
+<p><span class="math display">\[\dot x = A(x - x^*),\qquad A \in \mathbb R^{n\times n}\ \text{Hurwitz}.\]</span></p>
+<p>"Hurwitz" means every eigenvalue of <span class="math inline">\(A\)</span> has strictly negative real part — guarantees the trajectory converges to <span class="math inline">\(x^*\)</span> exponentially. Closed-form solution via the matrix exponential:</p>
+<p><span class="math display">\[\phi_\tau(x) \;=\; x^* + e^{A\tau}(x - x^*),\]</span></p>
+<p>with <span class="math inline">\(\phi_\tau(x)\)</span> the state at time <span class="math inline">\(\tau\)</span> when starting from <span class="math inline">\(x\)</span> at time 0; <span class="math inline">\(e^{A\tau}\)</span> is the matrix exponential. Computed once analytically, no integration error.</p>
+
+<h3>8.2 Stage-1 collapse — closed-form Lyapunov</h3>
+<p>For Hurwitz <span class="math inline">\(A\)</span>, the Lyapunov function for the policy can be obtained analytically rather than fit by a network:</p>
+<ol type="1">
+<li><strong>Pick</strong> any <span class="math inline">\(Q \succ 0\)</span> (positive-definite design matrix; commonly <span class="math inline">\(Q = I\)</span>).</li>
+<li><strong>Solve</strong> the continuous-time Lyapunov equation
+<span class="math display">\[A^\top P + PA = -Q\]</span>
+for <span class="math inline">\(P \succ 0\)</span>. This is a linear matrix equation; <code>scipy.linalg.solve_continuous_lyapunov</code> handles it.</li>
+<li><strong>Define</strong>
+<span class="math display">\[V_\phi(x) \;=\; (x - x^*)^\top P (x - x^*).\]</span></li>
+</ol>
+
+<p>Two key properties of <span class="math inline">\(V_\phi\)</span>:</p>
+
+<p><strong>(a) Exponential decay.</strong> <span class="math inline">\(\dot V_\phi \le -\alpha\,V_\phi\)</span> with rate</p>
+<p><span class="math display">\[\alpha \;=\; \frac{\lambda_{\min}(Q)}{\lambda_{\max}(P)},\]</span></p>
+<p>where <span class="math inline">\(\lambda_{\min}(\cdot), \lambda_{\max}(\cdot)\)</span> are the smallest and largest eigenvalues. So <span class="math inline">\(V_\phi\)</span> shrinks exponentially with rate <span class="math inline">\(\alpha\)</span>.</p>
+
+<p><strong>(b) Sandwich bound.</strong> <span class="math inline">\(V_\phi\)</span> is squeezed between two scaled squared norms:</p>
+<p><span class="math display">\[c_1\,\|x - x^*\|^2 \;\le\; V_\phi(x) \;\le\; c_2\,\|x - x^*\|^2,\qquad c_1 = \lambda_{\min}(P),\ c_2 = \lambda_{\max}(P).\]</span></p>
+<p>So <span class="math inline">\(V_\phi\)</span> is equivalent to the squared distance to <span class="math inline">\(x^*\)</span> up to those constants.</p>
+
+<h3>8.3 Time to enter the goal ball</h3>
+<p>Question: how long before the trajectory satisfies <span class="math inline">\(\|x(\tau) - x^*\| &lt; \eta\)</span> (entering the <span class="math inline">\(\eta\)</span>-ball around the goal)?</p>
+
+<p>From <span class="math inline">\(\dot V_\phi \le -\alpha V_\phi\)</span>: <span class="math inline">\(V_\phi(x(\tau)) \le V_\phi(x_0)\,e^{-\alpha\tau}\)</span>. Combined with the sandwich:</p>
+<p><span class="math display">\[c_1\,\|x(\tau) - x^*\|^2 \;\le\; V_\phi(x(\tau)) \;\le\; c_2\,\|x_0 - x^*\|^2\,e^{-\alpha\tau}.\]</span></p>
+<p>Set the right-hand side equal to <span class="math inline">\(c_1\eta^2\)</span> and solve for <span class="math inline">\(\tau\)</span>:</p>
+<p><span class="math display">\[\boxed{\;T_{\text{fin}}(x_0) \;\le\; \frac{2}{\alpha}\,\ln\!\left(\frac{\sqrt{\kappa(P)}\,\|x_0 - x^*\|}{\eta}\right)\;}\]</span></p>
+<p>where <span class="math inline">\(\kappa(P) = c_2/c_1 = \lambda_{\max}(P)/\lambda_{\min}(P)\)</span> is the condition number of <span class="math inline">\(P\)</span>. Beyond <span class="math inline">\(T_{\text{fin}}\)</span>, the trajectory is permanently inside the <span class="math inline">\(\eta\)</span>-ball — no need to extend the rollout.</p>
+
+<h3>8.4 Inner argmin — closest approach to the obstacle</h3>
+<p>Per §5, the reachability value is the worst (smallest) signed distance to the obstacle along the rollout:</p>
+<p><span class="math display">\[V(x_0) \;=\; \min_{\tau \in [0,\,T_{\text{fin}}]}\bigl(\|\phi_\tau(x_0) - x_{\text{obs}}\| - r\bigr),\]</span></p>
+<p>with <span class="math inline">\(x_{\text{obs}} \in \mathbb R^n\)</span> the obstacle centre and <span class="math inline">\(r &gt; 0\)</span> its radius. Drop the additive <span class="math inline">\(-r\)</span> for the argmin; equivalently minimise the squared distance:</p>
+<p><span class="math display">\[\tau^* \;=\; \arg\min_{\tau \in [0,\,T_{\text{fin}}]}\,g(\tau),\qquad g(\tau) \;:=\; \|\phi_\tau(x_0) - x_{\text{obs}}\|^2.\]</span></p>
+
+<p>First-order condition <span class="math inline">\(g'(\tau) = 0\)</span>: differentiate <span class="math inline">\(\|\phi_\tau - x_{\text{obs}}\|^2 = (\phi_\tau - x_{\text{obs}})^\top(\phi_\tau - x_{\text{obs}})\)</span> and use <span class="math inline">\(\dot\phi_\tau = A(\phi_\tau - x^*)\)</span>:</p>
+<p><span class="math display">\[g'(\tau) \;=\; 2(\phi_\tau - x_{\text{obs}})^\top\,A(\phi_\tau - x^*) \;=\; 0.\]</span></p>
+<p>Transcendental in <span class="math inline">\(\tau\)</span>. <strong>Solver:</strong> grid search with <span class="math inline">\(K = 200\)</span>–<span class="math inline">\(300\)</span> uniform points on <span class="math inline">\([0, T_{\text{fin}}]\)</span> to bracket the global minimum, followed by 3–4 Newton iterations from the best grid point.</p>
+
+<h3>8.5 Pure-decay special case (<span class="math inline">\(A = -\alpha I\)</span>)</h3>
+<p>When <span class="math inline">\(A\)</span> has no rotation (isotropic decay), <span class="math inline">\(e^{A\tau} = e^{-\alpha\tau} I\)</span> and <span class="math inline">\(\phi_\tau(x_0) = x^* + e^{-\alpha\tau}(x_0 - x^*)\)</span>. Substitute the change of variable <span class="math inline">\(u := e^{-\alpha\tau} \in [e^{-\alpha T_{\text{fin}}},\,1]\)</span> to turn <span class="math inline">\(g\)</span> into a quadratic in <span class="math inline">\(u\)</span>:</p>
+<p><span class="math display">\[g(\tau) \;=\; \|u(x_0 - x^*) - (x_{\text{obs}} - x^*)\|^2 - r^2 \;=\; a\,u^2 + b\,u + c,\]</span></p>
+<p>with</p>
+<p><span class="math display">\[a = \|x_0 - x^*\|^2,\qquad b = 2(x_0 - x^*)^\top(x^* - x_{\text{obs}}),\qquad c = \|x^* - x_{\text{obs}}\|^2 - r^2.\]</span></p>
+
+<p><strong>Variables (recap):</strong></p>
+<ul>
+<li><span class="math inline">\(a \ge 0\)</span> — squared start-to-goal distance.</li>
+<li><span class="math inline">\(b\)</span> — cross term: dot product of the start-to-goal displacement with the goal-to-obstacle displacement.</li>
+<li><span class="math inline">\(c\)</span> — squared goal-to-obstacle distance minus squared obstacle radius (positive iff goal lies outside the obstacle).</li>
+</ul>
+
+<p>Quadratic vertex at <span class="math inline">\(u_v = -b/(2a)\)</span>. Clip into the feasible interval:</p>
+<p><span class="math display">\[u^* \;=\; \mathrm{clip}\bigl(u_v,\;e^{-\alpha T_{\text{fin}}},\;1\bigr),\qquad \tau^* \;=\; -\log(u^*)/\alpha.\]</span></p>
+<p>Closed-form, no numerical solve.</p>
+
+<h3>8.6 Envelope gradient</h3>
+<p>Once <span class="math inline">\(\tau^*\)</span> is found, the gradient <span class="math inline">\(\nabla_{x_0} V\)</span> for the CBF QP needs only the explicit dependence of the objective on <span class="math inline">\(x_0\)</span> — the implicit dependence through <span class="math inline">\(\tau^*(x_0)\)</span> contributes nothing because <span class="math inline">\(\partial g/\partial \tau\big|_{\tau^*} = 0\)</span> (envelope theorem):</p>
+<p><span class="math display">\[\nabla_{x_0} V \;=\; \bigl(e^{A\tau^*}\bigr)^\top \cdot \frac{\phi_{\tau^*} - x_{\text{obs}}}{\|\phi_{\tau^*} - x_{\text{obs}}\|}.\]</span></p>
+
+<p><strong>Where each factor comes from:</strong></p>
+<ul>
+<li><span class="math inline">\((e^{A\tau^*})^\top\)</span> = <span class="math inline">\(\partial \phi_{\tau^*}/\partial x_0\)</span>, i.e., how the closest-approach point moves when you nudge the start.</li>
+<li>Unit vector <span class="math inline">\((\phi_{\tau^*} - x_{\text{obs}}) / \|\phi_{\tau^*} - x_{\text{obs}}\|\)</span> = gradient of the Euclidean distance to <span class="math inline">\(x_{\text{obs}}\)</span> at the closest-approach point.</li>
+</ul>
+<p>So <span class="math inline">\(\nabla_{x_0} V\)</span> tells you which direction in start-space pushes the trajectory's closest approach away from the obstacle.</p>
+<hr />
+<h1 id="track-b-spiral-ds-spiralonline_hjb.py">9. Track B — Spiral DS
+(<code>spiral/online_hjb.py</code>)</h1>
+
+<h3>9.1 Setting</h3>
+<p>Same Track-A skeleton, but specialised to a 2-D <em>rotating-and-contracting</em> linear flow. With state <span class="math inline">\(x \in \mathbb R^2\)</span>, equilibrium <span class="math inline">\(x^* \in \mathbb R^2\)</span>:</p>
+<p><span class="math display">\[A \;=\; \begin{bmatrix}-\sigma &amp; \omega \\ -\omega &amp; -\sigma\end{bmatrix},\qquad \dot x \;=\; A(x - x^*).\]</span></p>
+
+<p><strong>Variables.</strong></p>
+<ul>
+<li><span class="math inline">\(\sigma &gt; 0\)</span> — radial contraction rate (spiral collapse speed in 1/s).</li>
+<li><span class="math inline">\(\omega \in \mathbb R\)</span> — angular rate (radians/s; sign sets handedness).</li>
+</ul>
+
+<p>Eigenvalues of <span class="math inline">\(A\)</span> are <span class="math inline">\(-\sigma \pm i\omega\)</span>: Hurwitz, with the imaginary part producing rotation. The matrix exponential factors cleanly into <em>scalar contraction</em> times <em>planar rotation</em>:</p>
+<p><span class="math display">\[e^{A\tau} \;=\; e^{-\sigma\tau}\,R(-\omega\tau),\qquad R(\theta) \;=\; \begin{bmatrix}\cos\theta &amp; -\sin\theta \\ \sin\theta &amp; \cos\theta\end{bmatrix}.\]</span></p>
+<p><span class="math inline">\(R(\theta)\)</span> is the standard CCW rotation by <span class="math inline">\(\theta\)</span> radians. So the trajectory is</p>
+<p><span class="math display">\[\phi_\tau(x_0) \;=\; x^* + e^{-\sigma\tau}\,R(-\omega\tau)\,(x_0 - x^*).\]</span></p>
+<p>Geometric reading: at time <span class="math inline">\(\tau\)</span>, the displacement from <span class="math inline">\(x^*\)</span> is rotated by angle <span class="math inline">\(-\omega\tau\)</span> (so it spins as time advances) and scaled by <span class="math inline">\(e^{-\sigma\tau}\)</span> (so it shrinks). The path traces an inward spiral.</p>
+
+<h3>9.2 Lyapunov collapses to ordinary norm-squared</h3>
+<p>Solve <span class="math inline">\(A^\top P + P A = -Q\)</span> with the choice <span class="math inline">\(P = I\)</span>:</p>
+<p><span class="math display">\[A + A^\top \;=\; \begin{bmatrix}-2\sigma &amp; 0 \\ 0 &amp; -2\sigma\end{bmatrix} \;=\; -2\sigma\,I,\]</span></p>
+<p>so <span class="math inline">\(Q = 2\sigma I\)</span> with <span class="math inline">\(P = I\)</span>. Therefore</p>
+<p><span class="math display">\[V_\phi(x) \;=\; (x - x^*)^\top I (x - x^*) \;=\; \|x - x^*\|^2,\]</span></p>
+<p>and the constants from §8 simplify:</p>
+<p><span class="math display">\[\alpha \;=\; \frac{\lambda_{\min}(Q)}{\lambda_{\max}(P)} \;=\; \frac{2\sigma}{1} \;=\; 2\sigma,\qquad c_1 \;=\; \lambda_{\min}(P) \;=\; 1,\qquad c_2 \;=\; \lambda_{\max}(P) \;=\; 1.\]</span></p>
+<p>The sandwich is tight (<span class="math inline">\(c_1 = c_2 = 1\)</span>): no slack between <span class="math inline">\(V_\phi\)</span> and the squared distance.</p>
+
+<h3>9.3 Time to enter the goal ball — equality, not a bound</h3>
+<p>Plugging into the Track-A formula with <span class="math inline">\(\sqrt{\kappa(P)} = 1\)</span> and <span class="math inline">\(\alpha = 2\sigma\)</span>:</p>
+<p><span class="math display">\[\boxed{\;T_{\text{fin}}(x_0,\,\eta) \;=\; \frac{1}{\sigma}\,\log\!\frac{\|x_0 - x^*\|}{\eta}.\;}\]</span></p>
+<p>Note the <em>equality</em>: tight sandwich means no conservatism. For Track A this was an upper bound; for the spiral it's exact.</p>
+
+<h3>9.4 Inner argmin — transcendental</h3>
+<p>Express the rollout in polar form relative to <span class="math inline">\(x^*\)</span>. Let:</p>
+<ul>
+<li><span class="math inline">\(r_0 = \|x_0 - x^*\|\)</span> — start distance from goal.</li>
+<li><span class="math inline">\(d = \|x_{\text{obs}} - x^*\|\)</span> — obstacle distance from goal.</li>
+<li><span class="math inline">\(\theta_0\)</span> — angle of the vector <span class="math inline">\(x_0 - x^*\)</span> in the plane.</li>
+<li><span class="math inline">\(\theta_{\text{obs}}\)</span> — angle of <span class="math inline">\(x_{\text{obs}} - x^*\)</span>.</li>
+<li><span class="math inline">\(\psi = \theta_0 - \theta_{\text{obs}}\)</span> — relative angle of start to obstacle as seen from the goal.</li>
+<li><span class="math inline">\(r &gt; 0\)</span> — obstacle radius.</li>
+</ul>
+
+<p>Expand <span class="math inline">\(g(\tau) = \|\phi_\tau(x_0) - x_{\text{obs}}\|^2 - r^2\)</span>:</p>
+<p><span class="math display">\[g(\tau) \;=\; r_0^2\,e^{-2\sigma\tau} \;-\; 2\,r_0\,d\,e^{-\sigma\tau}\,\cos(\omega\tau - \psi) \;+\; d^2 \;-\; r^2.\]</span></p>
+<p><strong>Term-by-term reading:</strong></p>
+<ul>
+<li><span class="math inline">\(r_0^2\,e^{-2\sigma\tau}\)</span> — squared distance from current point to goal, decaying exponentially.</li>
+<li><span class="math inline">\(-2\,r_0\,d\,e^{-\sigma\tau}\cos(\omega\tau - \psi)\)</span> — cross term: how the rotating-shrinking start vector projects onto the obstacle direction. The <span class="math inline">\(\cos(\omega\tau - \psi)\)</span> oscillates as the spiral sweeps past the obstacle, so this term creates multiple local minima.</li>
+<li><span class="math inline">\(d^2 - r^2\)</span> — constant offset (positive iff the goal is outside the obstacle).</li>
+</ul>
+
+<p>Stationarity <span class="math inline">\(g'(\tau) = 0\)</span>:</p>
+<p><span class="math display">\[\sigma\,r_0\,e^{-\sigma\tau} \;=\; d\,\bigl[\,\sigma\cos(\omega\tau - \psi) + \omega\sin(\omega\tau - \psi)\,\bigr].\]</span></p>
+<p>This is transcendental — no closed-form solution. The right-hand side oscillates between <span class="math inline">\(\pm d\sqrt{\sigma^2 + \omega^2}\)</span> as <span class="math inline">\(\tau\)</span> sweeps a period of the spiral, and the left-hand side decays exponentially, so there can be many crossings (one near-pass per spiral loop).</p>
+
+<p><strong>Solver.</strong> Dense grid (<span class="math inline">\(K = 200\)</span>–<span class="math inline">\(300\)</span>) on <span class="math inline">\([0, T_{\text{fin}}]\)</span> to bracket the <em>global</em> minimum, then 3–4 Newton iterations to refine. Use <span class="math inline">\(\tau\)</span>-warm-start across rollout steps so the optimiser stays on the same local-minimum branch — otherwise the closest-approach sample can flicker between adjacent loops of the spiral as <span class="math inline">\(x_0\)</span> moves slightly.</p>
+
+<h3>9.5 Envelope gradient</h3>
+<p>Same envelope-theorem argument as Track A (only the explicit <span class="math inline">\(x_0\)</span> dependence contributes; the implicit dependence through <span class="math inline">\(\tau^*\)</span> drops out). With <span class="math inline">\(e^{A\tau^*} = e^{-\sigma\tau^*}R(-\omega\tau^*)\)</span>:</p>
+<p><span class="math display">\[\nabla_{x_0} V \;=\; e^{-\sigma\tau^*}\,R(-\omega\tau^*)^\top \cdot \frac{\phi_{\tau^*} - x_{\text{obs}}}{\|\phi_{\tau^*} - x_{\text{obs}}\|}.\]</span></p>
+
+<p><strong>Where each factor comes from:</strong></p>
+<ul>
+<li><span class="math inline">\(e^{-\sigma\tau^*}\)</span> — start-to-closest-approach contraction factor (smaller when the closest approach is later in the trajectory).</li>
+<li><span class="math inline">\(R(-\omega\tau^*)^\top = R(\omega\tau^*)\)</span> — the rotation that <em>undoes</em> the spiral's rotation up to <span class="math inline">\(\tau^*\)</span> (so the gradient is rotated back into the start frame).</li>
+<li>Unit vector — direction from the closest-approach point toward the obstacle, the direction in which the squared distance increases fastest.</li>
+</ul>
+<p>Geometric meaning: <span class="math inline">\(\nabla_{x_0} V\)</span> is the direction in start-space that pushes the trajectory's closest approach away from the obstacle, after de-rotating and re-scaling by the spiral's contraction.</p>
+<hr />
+<h1
+id="track-c-euclideanizing-flow-deterministic-euclideanizing_flowsonline_hjb_latent.py">10.
+Track C — Euclideanizing Flow (deterministic)
+(<code>euclideanizing_flows/online_hjb_latent.py</code>)</h1>
+<p><strong>Setting.</strong> A trained bijective map <span
+class="math inline">\(\psi: \mathbb{R}^2 \to \mathbb{R}^2\)</span>
+(BijectionNet, 10 RFFN coupling blocks) and a latent flow <span
+class="math display">\[\dot y = -y/\|y\|, \qquad y(\tau) =
+y_0\cdot\max(1 - \tau/L, 0),\qquad L = \|y_0\|.\]</span> Origin shifted
+so <span class="math inline">\(y^* = 0\)</span> in latent.</p>
+<p><strong>Obstacle pushforward.</strong> Sample task-space boundary
+<span class="math inline">\(\partial B(y_c, r)\)</span>, push through
+<span class="math inline">\(\psi\)</span>, fit a smallest-enclosing
+circle <span class="math inline">\((y_c^{\text{lat}}, r_y)\)</span> in
+latent.</p>
+<p><strong>Closed-form latent V.</strong> With <span
+class="math inline">\(\hat e = y_0/L\)</span> and <span
+class="math inline">\(\delta = y_0 - y_c^{\text{lat}}\)</span>: <span
+class="math display">\[\tau^*(y_0) \;=\; \mathrm{clip}(\hat
+e^\top\delta,\;0,\;L),\qquad V(y_0) \;=\; \|y_0 - \tau^*\hat e -
+y_c^{\text{lat}}\| - r_y.\]</span> PyTorch’s <code>clamp</code> is
+autograd-friendly; the envelope theorem is implicit.</p>
+<p><strong>Latent CBF, then <span
+class="math inline">\(\psi^{-1}\)</span>.</strong> The QP is solved in
+latent, integrated, then the trajectory is mapped back via <span
+class="math inline">\(\psi^{-1}\)</span> for plotting.</p>
+<hr />
+<h1 id="track-d-lasa-stage-1-stage-2-lasa">11. Track D — LASA Stage 1 +
+Stage 2 (<code>lasa/</code>)</h1>
+<p>This is the <strong>paper headline pipeline</strong> for LASA
+handwriting demos and the direct realisation of Part I.</p>
+<h2 id="stage-1-joint-node-icnn-lyapunov-stage1.py">11.1 Stage 1 — joint
+NODE + ICNN Lyapunov (<code>stage1.py</code>)</h2>
+<p>The Manek–Kolter projection from §2.1 is applied at the
+<strong>architecture level</strong>: <span
+class="math display">\[f_\theta(x) \;=\; \hat f(x) - \nabla V_\phi \cdot
+\frac{\bigl[\nabla V_\phi^\top \hat f + \alpha V_\phi\bigr]_+}{\|\nabla
+V_\phi\|^2}.\]</span> By construction <span class="math inline">\(\dot
+V_\phi + \alpha V_\phi \le 0\)</span>. The training loss exactly mirrors
+§4: <span class="math display">\[\mathcal L = \mathcal L_{\text{task}} +
+s_v\mathcal L_{\text{smooth}} + \lambda_V\mathcal L_{pV} +
+\lambda_{vc}\mathcal L_{vc}\]</span> with the kNN velocity-copy and
+tube-around-demo penalties for stability.</p>
+<h2 id="stage-2-lyapunov-shadow-decomposition-stage2_value.py">11.2
+Stage 2 — Lyapunov-shadow decomposition
+(<code>stage2_value.py</code>)</h2>
+<p>Per §6.3 the state space splits at <span
+class="math inline">\(V_{\text{crit}} =
+V_\phi(x_{\text{critical}})\)</span> where <span
+class="math display">\[x_{\text{critical}} = x_{\text{obs}} - r\,\hat u,
+\qquad \hat u = (x^* - x_{\text{obs}})/\|x^* -
+x_{\text{obs}}\|.\]</span></p>
+<ul>
+<li><strong>Region A</strong> (closed-form): <span
+class="math inline">\(V_\phi(x) &lt; V_{\text{crit}} \Rightarrow V(x) =
+h(x)\)</span>, no learning.</li>
+<li><strong>Region B</strong> (rollout): <span
+class="math inline">\(V_\phi(x) \ge V_{\text{crit}} \Rightarrow V(x) =
+\min_{\tau\in[0,T_{\text{fin}}(x)]} h(\phi_\tau(x))\)</span>.</li>
+</ul>
+<p><strong>Training.</strong> Generate <span class="math inline">\((x,
+V_{\text{target}})\)</span> pairs offline: - Region A — <span
+class="math inline">\(V_{\text{target}} = h(x)\)</span>. - Region B —
+batched lockstep Euler rollout of projected <span
+class="math inline">\(f_\theta\)</span> for <span
+class="math inline">\(T_{\text{fin}}(x) =
+(2/\alpha)\log(\kappa\|x-x^*\|/\eta)\)</span>, take <span
+class="math inline">\(\min_\tau h\)</span>.</p>
+<p>Train <span class="math inline">\(V_\theta\)</span> via plain MSE,
+with <strong>best-val checkpointing</strong> (since <span
+class="math inline">\(\nabla V_\theta\)</span> degrades faster than
+<span class="math inline">\(V_\theta\)</span> does on overfit). Default
+activation: <strong>ReLU</strong> (SIREN’s <span
+class="math inline">\(\omega_0=30\)</span> init proved too
+high-frequency on this smooth target).</p>
+<p><strong>Inference safety filter.</strong> Region-routed: <span
+class="math inline">\(V_\phi\)</span> checks region, then either
+closed-form <span class="math inline">\(V=h\)</span> or <span
+class="math inline">\(V_\theta\)</span> + autograd. Two QP modes:</p>
+<p><em>Closed-form CBF with gated class-K restoring term:</em> <span
+class="math display">\[u^*(z) = \nabla V \cdot
+\frac{\bigl[\gamma(\text{buf}-V) - \nabla V^\top
+f\bigr]_+}{(1/w_{\text{slack}}) + \|\nabla
+V\|^2}\,\cdot\,\mathbb{1}\{V&lt;\text{buf}\}.\]</span></p>
+<p><em>2-constraint slack QP (CBF + auxiliary CLF on <span
+class="math inline">\(V_\phi\)</span>):</em> analytic 4-case enumeration
+(no projection / only CBF binds / only CLF binds / both bind).</p>
+<hr />
+<h1
+id="track-e-hocbf-baseline-xiao-et-al.-2023-spiraltrain_with_cbfs.py">12.
+Track E — HOCBF baseline (Xiao et al. 2023)
+(<code>spiral/train_with_CBFs.py</code>)</h1>
+<p><strong>Setting.</strong> Train a NODE <span
+class="math inline">\(\dot x = N_\theta(x^3)\)</span> jointly with a
+high-order CBF QP that modifies the <em>last-layer weights</em> to
+enforce <span class="math inline">\(\dot b + \alpha b \ge 0\)</span> for
+<span class="math inline">\(b(x) = \|x - x_{\text{obs}}\|^2 -
+r^2\)</span>.</p>
+<p>The QP uses <code>qpth.QPFunction</code> (batched) during training
+and <code>cvxpy</code> at inference. Constraint is per-obstacle,
+modification is to a chosen subset of last-layer columns. Original
+baseline the LASA Stage 2 method is benchmarked against in the paper of
+Part I.</p>
+<hr />
+<h1
+id="track-f-polyhedral-reachability-for-stochastic-imitationflow-iflowonline_polyhedral.py">13.
+Track F — Polyhedral reachability for stochastic ImitationFlow
+(<code>iflow/online_polyhedral.py</code>)</h1>
+<p>The new track, layered on top of the ImitationFlow paper (Urain et
+al., IROS 2020).</p>
+<h2 id="the-setting">13.1 The setting</h2>
+<p>ImitationFlow learns a <em>stochastic</em> SDE in latent space with a
+bijective normalizing flow as emission: <span class="math display">\[dz
+= f_\phi(z)\,dt + \sqrt{Q_\phi}\,dB,\qquad y = h_\theta(z).\]</span> Two
+latent dynamics options trained in
+<code>examples/train_lasa.py</code>:</p>
+<ul>
+<li><strong>TanhStochasticDynamics</strong> (default in the original
+code): <span class="math inline">\(f_\phi(z) = K_v\tanh(K_p z)\)</span>
+with <span class="math inline">\(K_p\)</span> fixed at <span
+class="math inline">\(100\,I\)</span>, <span
+class="math inline">\(K_v\)</span> learned. Saturates almost everywhere;
+near <span class="math inline">\(z=0\)</span> the linearization is <span
+class="math inline">\(A = K_v K_p\)</span>.</li>
+<li><strong>LinearStochasticDynamics</strong> (recommended for safety
+analysis): <span class="math inline">\(f_\phi(z) = A_\phi z\)</span>
+with <span class="math inline">\(A_\phi\)</span> a learned Hurwitz
+matrix. Linearization is exact.</li>
+</ul>
+<p><strong>Stationary covariance.</strong> <span
+class="math display">\[A_\phi\,\Sigma_\infty +
+\Sigma_\infty\,A_\phi^\top + Q_\phi \;=\; 0 \qquad
+(\text{continuous-time Lyapunov}).\]</span></p>
+<h2 id="polyhedral-reach-tube">13.2 Polyhedral reach tube</h2>
+<p>Define the chord-aligned frame at the current state <span
+class="math inline">\(z\)</span>: <span class="math display">\[\hat u(z)
+= -\frac{z}{\|z\|},\qquad \hat v(z) = R_{+90}\hat u,\qquad \sigma_v^2(z)
+= \hat v^\top\Sigma_\infty\hat v.\]</span></p>
+<p>The reach-tube polyhedron <span class="math inline">\(\mathcal
+P(z)\)</span> is a <em>closed rectangle</em> running from <span
+class="math inline">\(z\)</span> to the origin with <span
+class="math inline">\(k\sigma_v\)</span> cross-thickness:</p>
+<table>
+<thead>
+<tr class="header">
+<th>Face</th>
+<th>Normal <span class="math inline">\(n_i\)</span></th>
+<th>RHS <span class="math inline">\(d_i\)</span></th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td><span class="math inline">\(-\hat v\)</span></td>
+<td><span class="math inline">\(k\sigma_v\)</span></td>
+<td>top of strip</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td><span class="math inline">\(+\hat v\)</span></td>
+<td><span class="math inline">\(k\sigma_v\)</span></td>
+<td>bottom of strip</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td><span class="math inline">\(+\hat u\)</span></td>
+<td><span class="math inline">\(0\)</span></td>
+<td>cap at goal end (origin)</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td><span class="math inline">\(-\hat u\)</span></td>
+<td><span class="math inline">\(\|z\|\)</span></td>
+<td>cap at start end (passes through <span
+class="math inline">\(z\)</span>)</td>
+</tr>
+</tbody>
+</table>
+<p>Equivalently, <span class="math inline">\(\mathcal P(z) = \{x : |\hat
+v^\top x| \le k\sigma_v,\;0 \le -\hat u^\top x \le \|z\|\}\)</span>.</p>
+<h2 id="monte-carlo-sigmoid-surrogate">13.3 Monte-Carlo + sigmoid
+surrogate</h2>
+<p>For each of <span class="math inline">\(N\)</span> samples <span
+class="math inline">\(\{x_i\}\)</span> drawn from the obstacle: <span
+class="math display">\[\text{margin}_i(z) = \min_j\bigl(d_j(z) -
+n_j(z)^\top x_i\bigr),\qquad \text{soft\_in}_i =
+\sigma\bigl(\beta\,\text{margin}_i\bigr),\]</span> <span
+class="math display">\[\boxed{\;V_{\text{MC}}(z) \;=\; -r_y^2 \cdot
+\frac{1}{N}\sum_{i=1}^N \text{soft\_in}_i \;\in\;
+[-r_y^2,\,0]\;}\]</span></p>
+<ul>
+<li><span class="math inline">\(V_{\text{MC}} = 0\)</span> when no
+sample sits in the rectangle (or near it).</li>
+<li><span class="math inline">\(V_{\text{MC}} = -r_y^2\)</span> when the
+entire obstacle disc is inside the rectangle.</li>
+<li><span class="math inline">\(1/\beta\)</span> is the transition-zone
+width; recommended <span class="math inline">\(\beta \approx
+1/\sigma_v\)</span>.</li>
+<li><span class="math inline">\(\nabla V_{\text{MC}}\)</span> via
+autograd through the smooth tensor expressions <span
+class="math inline">\(n_j(z), d_j(z)\)</span> (samples are
+constants).</li>
+</ul>
+<p><strong>Sample source: true obstacle (not enclosing circle).</strong>
+We sample uniformly in the <em>task-space</em> disc <span
+class="math inline">\(B(y_c, r)\)</span> and push each sample through
+<span class="math inline">\(\psi\)</span>: <span
+class="math display">\[x_i = \psi\bigl(y_c +
+r\,(\sqrt{u_i}\cos\theta_i,\;\sqrt{u_i}\sin\theta_i)\bigr),\quad u_i\sim
+U[0,1],\;\theta_i\sim U[0,2\pi).\]</span> The latent samples are
+non-uniform in latent area but uniform in <em>task-space</em>
+probability mass — exactly the right measure for a task-space chance
+constraint.</p>
+<h2 id="stochastic-cbf-and-chance-bound">13.4 Stochastic CBF and chance
+bound</h2>
+<p>Same closed-form QP. The chance-constraint interpretation (for the
+linear latent SDE): <span class="math display">\[\Pr\bigl[z(t) \notin
+\mathcal P(z(t))\bigr] \;\le\; \Phi(-k) \quad\text{per
+instant.}\]</span> <span class="math inline">\(k=2 \Rightarrow\)</span>
+~2.3% per instant; <span class="math inline">\(k=3 \Rightarrow\)</span>
+~0.13%. Asymptotically tight only when <span
+class="math inline">\(A_\phi\)</span> matches the actual dynamics
+(LinearStochasticDynamics). Tanh dynamics’ transient saturated phase has
+variance growing linearly, exceeding <span
+class="math inline">\(\Sigma_\infty\)</span>.</p>
+<h2 id="empirical-validation">13.5 Empirical validation</h2>
+<p>Per IC the rollout machinery produces three curves: - <strong>Nominal
+(unfiltered)</strong> — <span class="math inline">\(dz =
+f_\phi(z)\,dt\)</span>, drawn dashed. - <strong>Filtered deterministic
+mean</strong> — <span class="math inline">\(dz = (f_\phi +
+u^*)\,dt\)</span>, drawn solid bold. - <strong>Filtered noisy
+ensemble</strong> — <span class="math inline">\(dz = (f_\phi + u^*)\,dt
++ \sqrt{Q_\phi\,dt}\cdot\xi\)</span>, drawn solid translucent.</p>
+<p>The empirical safe-fraction over the noisy ensemble compared to <span
+class="math inline">\(1-\Phi(-k)\)</span> verifies the chance bound.</p>
+<hr />
+<h1 id="file-map">14. File map</h1>
+<pre><code>linear/online_hjb.py              Track A — Hurwitz linear DS, online HJB
+spiral/online_hjb.py              Track B — spiral DS, online HJB
+spiral/train_with_CBFs.py         Track E — Xiao et al. HOCBF baseline
+euclideanizing_flows/
+   online_hjb_latent.py           Track C — eflow, deterministic
+lasa/
+   stage1.py                      Track D Stage 1 — NODE + ICNN
+   stage2_value.py                Track D Stage 2 — supervised SIREN V_θ
+   stage2_value_softmin.py        ablation: softmin V (smooth ∇V)
+   stage2_value_residual.py       ablation: PDE-residual loss
+   stage2_value_knn.py            ablation: kNN supervision
+   value_model.py                 V_Net + safety_filter (4-case QP)
+   model.py                       NeuralODE + ICNN/PICNN/PosDefICNN/WarpedICNN
+iflow/
+   examples/train_lasa.py         IFlow training (LASA goto)
+   online_polyhedral.py           Track F — stochastic polyhedral CBF
+online_hjb_analytic_DS.md         Track A/B design note
+polyhedral_reachability_safety.md Track F design note (theory)
+Safe_and_Stable_Neural_ODEs__0428.pdf  source paper for Part I
+iflow/Imitation.pdf               source paper for ImitationFlow</code></pre>
+<hr />
+<h1 id="comparison">15. Comparison</h1>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Method</th>
+<th>Conservatism</th>
+<th>Inference cost</th>
+<th>Training</th>
+<th>Failure modes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>HOCBF (Track E)</td>
+<td>High (exponential decay only)</td>
+<td><span class="math inline">\(O(1)\)</span> QP</td>
+<td>None</td>
+<td>Over-conservative</td>
+</tr>
+<tr class="even">
+<td>Fisac learned <span class="math inline">\(V\)</span></td>
+<td>Medium</td>
+<td><span class="math inline">\(O(1)\)</span> MLP</td>
+<td>Bellman residual + <span class="math inline">\(\gamma\)</span>
+annealing</td>
+<td>Deadly triad, <span class="math inline">\(\gamma\)</span>
+tuning</td>
+</tr>
+<tr class="odd">
+<td>DeepReach</td>
+<td>Low</td>
+<td><span class="math inline">\(O(1)\)</span> MLP</td>
+<td>PDE residual + time curriculum</td>
+<td>Curriculum sensitivity</td>
+</tr>
+<tr class="even">
+<td><strong>LASA Stage 2</strong> (Track D)</td>
+<td>Low</td>
+<td><span class="math inline">\(O(1)\)</span> MLP</td>
+<td>Pure MSE on rollout targets</td>
+<td>Rollout cost (one-time)</td>
+</tr>
+<tr class="odd">
+<td><strong>Online HJB analytic</strong> (A/B/C)</td>
+<td>Lowest (exact)</td>
+<td><span class="math inline">\(O(K)\)</span> grid + Newton</td>
+<td>None</td>
+<td>Multi-min branch switching</td>
+</tr>
+<tr class="even">
+<td><strong>Polyhedral stochastic</strong> (F)</td>
+<td>Tunable via <span class="math inline">\(k\)</span></td>
+<td><span class="math inline">\(O(N)\)</span> MC</td>
+<td>None</td>
+<td>Linearization gap on saturated dynamics</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h1 id="key-practical-knobs">16. Key practical knobs</h1>
+<ul>
+<li><code>--alpha-cbf</code> (<span
+class="math inline">\(\gamma\)</span>): class-K rate. <span
+class="math inline">\(1\)</span>–<span class="math inline">\(3\)</span>
+usual. Larger = more aggressive recovery, larger discrete-step
+jumps.</li>
+<li><code>--k-cbf</code> (<span class="math inline">\(k\)</span>): <span
+class="math inline">\(\sigma_v\)</span> multiplier for the strip
+half-width. <span class="math inline">\(k=2 \approx 95.4\%\)</span>
+per-instant chance; <span class="math inline">\(k=3 \approx
+99.7\%\)</span>.</li>
+<li><code>--mc-samples</code> (<span class="math inline">\(N\)</span>),
+<code>--mc-beta</code> (<span class="math inline">\(\beta\)</span>),
+<code>--mc-source {obstacle, disc}</code>: MC-mode controls. The
+“obstacle” source (default) samples from the true mapped obstacle,
+eliminating the enclosing-circle approximation.</li>
+<li><code>--noise-vis-scale</code>: stress-test the chance bound by
+amplifying the diffusion in the visualization rollouts.</li>
+<li>For Tanh dynamics, the linearization <span
+class="math inline">\(A=K_v K_p\)</span> underestimates transient
+variance — switch to <code>LinearStochasticDynamics</code> for tight
+asymptotic chance bounds.</li>
+</ul>
+</body>
+</html>

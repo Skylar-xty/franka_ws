@@ -1,0 +1,56 @@
+# test_se3 — CLFD pouring model trained by test_external_datasets.py
+# Trained as:
+#   python scripts/InvarianceNODE/LieFlows/scripts/se3_svf/test_external_datasets.py \
+#       --data .../clfd_data/pouring.npy --pos-scale 0.01 \
+#       --save .../runs_external/pouring_m
+policy:
+  ckpt_path: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/LieFlows/scripts/se3_svf/runs_external/pouring_m/model.pth"
+  data_path: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/se3-dataset/Dataset/clfd_data/pouring.npy"
+  data_format: "auto"        # detected as xyz_quat (D=7)
+  pos_scale: 0.01            # CLFD ships in cm — MUST match training
+  dt: 0.01
+  max_trjs: null
+  model_kind: "dynamic_flows"
+
+  # Where to place the demo trajectory in the Franka workspace.
+  # The model's goal_H_demo is left-translated/rotated so its goal ends up here.
+  # NOTE: this is auto-tuned so the pouring trajectory's bbox (x~13cm, y~62cm,
+  # z~19cm) lands inside the envelope.workspace_box below. If you change the
+  # box, re-center this (or the pre-roll will trip envelope.out_of_box).
+  goal_world_xyz: [0.467, -0.263, 0.257]
+  goal_world_rpy: null       # null -> keep demo orientation. Provide [r, p, y]
+                             # in rad to rotate the whole trajectory to a
+                             # reachable wrist pose if the demo orientation
+                             # is awkward for the Franka.
+
+  # Twist caps inside the policy (envelope re-caps below as last line of defense)
+  v_max: 0.25
+  w_max: 1.2
+  device: "cpu"
+
+runner:
+  # dt_lookahead is how far ahead (in seconds) we project the DS twist into a
+  # target pose for the cartesian_pose_impedance_controller. Larger -> the
+  # controller is pulled harder per tick (faster tracking, can overshoot).
+  # 0.01-0.10 is a reasonable range; 0.05 matches a modest "5 ticks ahead" at
+  # CONTROL_HZ=100.
+  dt_lookahead: 0.05
+
+envelope:
+  # Widened from [-0.40, 0.40] to [-0.50, 0.50] in y: the pouring demo's y
+  # extent is ~62 cm, so the start-of-demo poses sit close to the box edge.
+  # The Franka can comfortably reach to y=±0.5 in this region.
+  workspace_box: [[0.15, 0.80], [-0.50, 0.50], [0.03, 0.65]]
+  v_max: 0.4
+  w_max: 1.6
+  deep_violation: -0.10
+
+# Pre-roll: drive EE to the first pose of demo `start_demo_idx` (in world).
+# Set start_demo_idx: null to skip pre-roll and start from current pose.
+goto:
+  start_demo_idx: 0
+  tol_pos_m: 0.02
+  tol_rot_rad: 0.10
+  timeout: 12.0
+  k_pos: 0.6
+  k_rot: 0.6

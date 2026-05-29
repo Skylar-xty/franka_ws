@@ -1,0 +1,51 @@
+# test_ds HARDWARE config — Sshape, SLOW + tight safety envelope.
+# Copy of default.yaml with reduced speeds and a protective workspace box.
+# First real-robot bring-up: keep the enabling device / e-stop in hand.
+policy:
+  ckpt_prefix: "Sshape_warped_h128_proj_a0.01_e20000_lr0.001_lp0.5_tube0.5_vc0.5_mask_wu2000_inline"
+  checkpoint_dir: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/lasa/checkpoint"
+  shape_name: "Sshape"
+  hidden_dim: 128
+  lyap_type: "warped"
+  alpha: 0.01
+
+  # 2D-state -> robot XY embedding. scale sets BOTH the world size of the S and
+  # the EE speed (v = scale * f_theta). passiveDS tracks faithfully and stops at
+  # the goal (no overshoot), so the full validated size is fine. At scale=0.15 the
+  # S spans world x[~0.24,0.75], y[~-0.20,0.25]; goal ~(0.31,-0.20), start ~(0.68,0.18).
+  scale: 0.15            # meters per unit normalized x (full size; 0.10 looked too small)
+  origin_xy: [0.5, 0.0]  # world XY where x_norm = 0
+  z_fixed: 0.4           # held by P-term (40 cm above base — clears the table)
+  k_z: 0.3               # 1/s   (was 0.6 — slower Z hold)
+  k_rot: 0.3             # rad/s per rad (was 0.6 — slower orientation hold)
+  v_max: 0.10            # m/s linear cap inside the policy (5cm/s was too slow vs. hardware stiction)
+
+  obstacles_world: []
+  alpha_cbf: 1.0
+  cbf_n_iter: 2
+  h_cap: .inf
+
+# Controller selection: passiveDS_impedance_controller faithfully tracks the DS
+# velocity field (damping-based) and stops at the attractor without overshoot,
+# unlike cartesian_twist_impedance. It subscribes to /passiveDS/desired_twist.
+bridge:
+  twist_topic: "/passiveDS/desired_twist"
+
+# Hard, independent backstop. v_max/w_max sit just ABOVE the policy caps so the
+# envelope is a safety net, not the primary limiter. Box is tightened around the
+# Sshape operating region with a safe Z floor (no table strikes).
+envelope:
+  workspace_box: [[-0.5, 1.0], [-1.0, 1.0], [-0.5, 1.0]]
+  # workspace_box: [[0.22, 0.72], [-0.38, 0.38], [0.15, 0.55]]
+  v_max: 0.15            # m/s   (was 0.5; must stay above policy.v_max or it clips)
+  w_max: 0.5             # rad/s (was 2.0)
+  deep_violation: -0.10
+
+# Pre-roll drives the EE to the demo start BEFORE the DS — on hardware the arm
+# moves as soon as you launch. k_pos lowered so this approach is gentle too.
+goto:
+  start_demo_idx: 0
+  start_x_norm: null
+  tol: 0.15            # normalized; ~2cm world at scale=0.15
+  timeout: 10.0          # arm boots near GOAL; must cross full S diagonal (~0.53m @ <=0.10m/s) to reach start tip (1.20,1.22)
+  k_pos: 0.6             # 1/s — proportional approach gain (caps at policy.v_max)

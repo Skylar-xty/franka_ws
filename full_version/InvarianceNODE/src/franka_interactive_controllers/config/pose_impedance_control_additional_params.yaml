@@ -1,0 +1,40 @@
+# Cartesian 6DOF Stiffness for pose impedance control
+# Modest bump from museum-demo for SE(3) LPV-DS RA-L hardware experiments:
+# translational 600->800, rotational 50->60. The earlier 1000/80 combo tripped
+# the Franka "power consumption limit" — a CUMULATIVE motor-current trip, not
+# the per-joint force reflex. Power builds quadratically in (K * tracking_error)
+# during pre-roll (large initial gap to demo_start) and during nullspace pull.
+# Damping is auto-set to 2*sqrt(K) (critically damped) in the C++ controller.
+cartesian_stiffness_target: [600, 600, 600, 60, 60, 60] # LPV-DS RA-L: modest bump
+# cartesian_stiffness_target: [1000, 1000, 1000, 80, 80, 80] # too aggressive — tripped power limit
+# cartesian_stiffness_target: [600, 600, 600, 50, 50, 50] # OLD: museum-demo defaults (too compliant for DS)
+# cartesian_stiffness_target: [300, 300, 300, 50, 50, 50] # Follows target and is somewhat compliant at the same time
+# cartesian_stiffness_target: [50.0, 1.0, 1.0, 50, 50, 50] # This yields gravity compensation basically -- need to test on real robot
+
+# Nominal nullspace stiffness used for all joints
+# Modest 0.1 -> 0.3 bump for LPV-DS — 1.0 was likely the main contributor to
+# the power-limit trip (q_nullspace target * stiffness 1.0 = continuous joint
+# pull). 0.3 still adds elbow regularization without sustained high torque.
+# nullspace_stiffness: 0.01 #Used in LTL-RSS DEMO
+# nullspace_stiffness: 0.1 #Used in MIT MUSEUM DEMO
+# nullspace_stiffness: 1.0 #Too high: contributed to power-limit trip
+nullspace_stiffness: 0.3 #LPV-DS RA-L: modest joint regularization
+
+# If leave commented, then will use q_initial as q_d_nullspace_
+q_nullspace: [0.0, -0.1516284550464292, 0.0, -2.1602991589328693, 0.0063609233109487425, 2.030401506252017, 0.8428664707532099]
+
+# F_ext wrench to compensate for camera or tool on end-effector
+external_tool_compensation: [0, 0, 0.0, 0, 0.0, 0.0] #Check F_ext
+
+
+
+#### OLD VALUES FROM LTLDS-RSS PAPER (Keeping them here for historical reasons)!!
+# RSS: teach, can only move along y,z or rotate around y:
+# cartesian_stiffness_target: [1000, 0, 0, 50, 0, 50]
+# RSS: replay:
+# cartesian_stiffness_target: [600, 600, 500, 50, 50, 50]
+# cartesian_stiffness_target: [300, 300, 300, 50, 50, 50]
+# cartesian_stiffness_target: [1000, 200, 200, 50, 50, 50]
+
+
+

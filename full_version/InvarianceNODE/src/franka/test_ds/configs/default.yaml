@@ -1,0 +1,41 @@
+# test_ds default config — Sshape (warped Lyapunov, h=128, alpha=0.01)
+policy:
+  ckpt_prefix: "Sshape_warped_h128_proj_a0.01_e20000_lr0.001_lp0.5_tube0.5_vc0.5_mask_wu2000_inline"
+  checkpoint_dir: "/home/tianyi/test/InvarianceNODE/scripts/InvarianceNODE/lasa/checkpoint"
+  shape_name: "Sshape"
+  hidden_dim: 128
+  lyap_type: "warped"
+  alpha: 0.01
+
+  # 2D-state -> robot XY embedding
+  scale: 0.15            # meters per unit normalized x
+  origin_xy: [0.5, 0.0]  # world XY where x_norm = 0
+  z_fixed: 0.4           # held by P-term
+  k_z: 0.6               # 1/s
+  k_rot: 0.6             # rad/s per rad
+  v_max: 0.3             # m/s linear cap inside the policy
+
+  # Optional CBF (set to a list of {center_world_xy: [x, y], radius_world: r})
+  obstacles_world: []
+  alpha_cbf: 1.0
+  cbf_n_iter: 2
+  h_cap: .inf
+
+envelope:
+  workspace_box: [[-0.5, 1.0], [-1.0, 1.0], [-0.5, 1.0]]
+  v_max: 0.5
+  w_max: 2.0
+  deep_violation: -0.10
+
+# Pre-roll: drive EE into the demo support before handing off to the DS.
+# Two ways to specify the start (start_demo_idx wins when set):
+#   start_demo_idx: 0   -> use demos_pos_raw[idx][0] in normalized 2D, same as
+#                          lasa/v2/validate.py rollouts (recommended)
+#   start_x_norm: [a, b]-> hand-picked normalized 2D point
+# Set both to null to skip the pre-roll entirely.
+goto:
+  start_demo_idx: 0
+  start_x_norm: null
+  tol: 0.1                     # stop when ||x_norm - start_x_norm|| < tol
+  timeout: 10.0                # seconds; logs a warning and proceeds anyway
+  k_pos: 0.6                   # 1/s proportional gain on world XY error
